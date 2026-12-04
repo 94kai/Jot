@@ -1,0 +1,14 @@
+{
+  "name": "jot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node service/server.mjs"
+  },
+  "dependencies": {
+    "@milkdown/kit": "^7.23.1",
+    "esbuild": "^0.28.2"
+  }
+}

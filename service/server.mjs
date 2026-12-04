@@ -1,0 +1,64 @@
+import {defaultGroups,validGroup} from '../shared/groups.js';
+import http from 'node:http';
+import https from 'node:https';
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {randomBytes,randomUUID,createHash,createHmac,timingSafeEqual} from 'node:crypto';
+const here=path.dirname(fileURLToPath(import.meta.url));
+const tls=process.env.JOT_TLS_CERT&&process.env.JOT_TLS_KEY?{cert:fs.readFileSync(process.env.JOT_TLS_CERT),key:fs.readFileSync(process.env.JOT_TLS_KEY)}:null;
+const root=path.resolve(process.env.JOT_DATA||path.join(here,'../data'));
+const notes=path.join(root,'notes'),assets=path.join(notes,'assets');fs.mkdirSync(assets,{recursive:true,mode:0o700});
+const tokenPath=path.join(root,'token');
+if(!fs.existsSync(tokenPath)||process.argv.includes('--reset-token'))fs.writeFileSync(tokenPath,randomBytes(32).toString('hex')+'\n',{mode:0o600});
+if(process.argv.includes('--reset-token')){console.log('Token 已重置，所有旧会话已失效');process.exit()}
+const page=fs.readFileSync(path.join(here,'../dist/index.html'),'utf8').replace('<html lang="zh-CN">','<html lang="zh-CN" data-jot-server>').replace('<title>', '<link rel="manifest" href="/manifest.webmanifest"><title>');
+const icon=fs.readFileSync(path.join(here,'icon.svg')),manifest=JSON.stringify({name:'Jot 小记',short_name:'小记',start_url:'/',display:'standalone',background_color:'#fffdf8',theme_color:'#2f5d50',icons:[192,512].map(n=>({src:`/icon-${n}.png`,sizes:`${n}x${n}`,type:'image/png',purpose:'any maskable'}))});
+const sw=fs.readFileSync(path.join(here,'worker.js'),'utf8').replace('__VERSION__',createHash('sha256').update(page).update(icon).update(manifest).digest('hex').slice(0,16));
+const staticFiles=new Map([['/',['text/html; charset=utf-8',page]],['/app',['text/html; charset=utf-8',page]],['/sw.js',['text/javascript',sw]],['/manifest.webmanifest',['application/manifest+json',manifest]],['/icon.svg',['image/svg+xml',icon]]]);
+for(const n of [192,512])staticFiles.set(`/icon-${n}.png`,['image/png',fs.readFileSync(path.join(here,`icon-${n}.png`))]);
+const equal=(a,b)=>typeof a==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a,'utf8'),Buffer.from(b,'utf8'));
+const fail=(code,message)=>{throw Object.assign(new Error(message),{code})};
+async function bytes(req,limit){const chunks=[];let n=0;for await(const b of req){if((n+=b.length)>limit)fail(413,'内容过大');chunks.push(b)}return Buffer.concat(chunks)}
+const atomic=(name,content)=>{const tmp=name+'.'+randomUUID()+'.tmp';fs.writeFileSync(tmp,content,{mode:0o600});fs.renameSync(tmp,name)};
+function read(id){const raw=fs.readFileSync(path.join(notes,id+'.md'),'utf8');const end=raw.indexOf('\n---\n',4);if(end<0)throw Error('invalid note');return {...JSON.parse(raw.slice(4,end)),body:raw.slice(end+5)}}
+const all=()=>fs.readdirSync(notes).filter(f=>/^\d+\.md$/.test(f)).map(f=>read(f.slice(0,-3)));
+const catalogFile=path.join(root,'groups.json');
+const catalog=()=>fs.existsSync(catalogFile)?JSON.parse(fs.readFileSync(catalogFile,'utf8')):[...defaultGroups];
+const mime={png:'image/png',jpeg:'image/jpeg',jpg:'image/jpeg',webp:'image/webp',gif:'image/gif',avif:'image/avif',bmp:'image/bmp'};
+const handle=async(req,res)=>{const url=req.url.split('?')[0];const send=(status,data,type='application/json')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'});res.end(type==='application/json'?JSON.stringify(data):data)};
+try{
+  if(req.method==='GET'&&staticFiles.has(url)){const [type,data]=staticFiles.get(url);return send(200,data,type)}
+  if(req.headers.origin){let host;try{host=new URL(req.headers.origin).host}catch{}if(host!==req.headers.host)fail(403,'不同来源')}
+  const secret=fs.readFileSync(tokenPath,'utf8').trim(),sign=n=>createHmac('sha256',secret).update(n).digest('hex');
+  if(url==='/api/login'&&req.method==='POST'){
+    if(!equal((await bytes(req,512)).toString(),secret))fail(401,'Token 不正确');
+    const nonce=randomBytes(24).toString('hex');res.setHeader('Set-Cookie',`jot=${nonce}.${sign(nonce)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${process.env.JOT_HTTPS==='1'?'; Secure':''}`);return send(200,{ok:true})}
+  const cookie=(req.headers.cookie||'').match(/(?:^|;\s*)jot=([a-f0-9]{48})\.([a-f0-9]{64})(?:;|$)/);
+  if(!(cookie&&equal(cookie[2],sign(cookie[1])))&&!equal(req.headers.authorization,'Bearer '+secret))fail(401,'需要连接 Jot');
+  if(url==='/api/groups'){
+    if(req.method==='GET')return send(200,catalog());
+    if(req.method==='POST'){let op,name;try{({op,name}=JSON.parse(await bytes(req,1024)))}catch{fail(400,'无效请求')}
+      if(!validGroup(name)||!['add','delete'].includes(op))fail(400,'分组名称无效或与系统入口重名');
+      const list=catalog();if(op==='add'){if(list.includes(name))fail(409,'分组已存在');list.push(name)}else{
+        if(!list.includes(name))fail(404,'分组不存在');
+        for(const x of all().filter(it=>it.g===name)){const {body,...meta}=x;meta.g='';meta.rev++;meta.updatedAt=new Date().toISOString();atomic(path.join(notes,x.id+'.md'),'---\n'+JSON.stringify(meta)+'\n---\n'+body)}
+        list.splice(list.indexOf(name),1)
+      }atomic(catalogFile,JSON.stringify(list));return send(200,list)
+    }
+  }
+  if(url==='/api/items'&&req.method==='GET')return send(200,all());
+  const match=url.match(/^\/api\/items\/([1-9]\d{0,15})$/);
+  if(match&&req.method==='PUT'){
+    const id=Number(match[1]);let x;try{x=JSON.parse(await bytes(req,4*1024*1024))}catch(e){if(e.code===413)throw e;fail(400,'JSON 格式错误')}
+    if(!x||!Number.isSafeInteger(id)||x.id!==id||!Number.isInteger(x.rev)||!['TODO','笔记'].includes(x.t)||!['','中','高','低'].includes(x.p)||(x.g!==''&&!catalog().includes(x.g))||typeof x.title!=='string'||typeof x.body!=='string'||!['done','next'].every(k=>typeof x[k]==='boolean')||!Number.isFinite(x.no)||typeof x.date!=='string'||!/^$|^\d{4}-\d{2}-\d{2}$/.test(x.date))fail(400,'条目格式错误');
+    const exists=fs.existsSync(path.join(notes,id+'.md')),prev=exists?read(id):null;
+    if((prev?.rev||0)!==x.rev)return send(409,{current:prev});
+    if(x.next&&(x.done||x.t!=='TODO'||all().filter(y=>y.next&&y.id!==id).length>=3))fail(422,'接下来最多三条未完成待办');
+    const meta=Object.fromEntries(['id','t','title','g','p','date','done','next','no'].map(k=>[k,x[k]]));const now=new Date().toISOString();meta.createdAt=prev?.createdAt||(Number.isFinite(Date.parse(x.createdAt))?new Date(x.createdAt).toISOString():now);meta.updatedAt=Number.isFinite(Date.parse(x.updatedAt))?new Date(x.updatedAt).toISOString():now;meta.rev=x.rev+1;
+    atomic(path.join(notes,id+'.md'),'---\n'+JSON.stringify(meta)+'\n---\n'+x.body);return send(200,{rev:meta.rev})}
+  const file=url.match(/^\/api\/assets\/([a-f0-9-]{36}\.([a-z]+))$/);if(file&&Object.hasOwn(mime,file[2])){const dest=path.join(assets,file[1]);if(req.method==='GET'&&fs.existsSync(dest))return send(200,fs.readFileSync(dest),mime[file[2]]);if(req.method==='PUT'){const b=await bytes(req,20*1024*1024);if(!fs.existsSync(dest))atomic(dest,b);else if(!fs.readFileSync(dest).equals(b))fail(409,'附件名称冲突');return send(200,{ok:true})}}
+  fail(404,'未找到资源');
+}catch(e){send(Number.isInteger(e.code)?e.code:500,{message:Number.isInteger(e.code)?e.message:'服务端文件操作失败'})}
+};
+(tls?https.createServer(tls,handle):http.createServer(handle)).listen(Number(process.env.PORT||4173),process.env.HOST||'127.0.0.1',function(){console.log(`Jot: ${tls?'https':'http'}://${this.address().address}:${this.address().port}  Token 文件: ${tokenPath}`)});

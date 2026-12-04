@@ -1,0 +1,30 @@
+import {login} from './login.js';
+import {pushImages} from './storage.js';
+const key='jot.server.workspace.v1';
+export const newID=()=>crypto.getRandomValues(new Uint32Array(1))[0]*1048576+Math.floor(Math.random()*1048575)+1;
+const signature=x=>JSON.stringify([x.t,x.title,x.body,x.g,x.p,x.date,x.done,x.next,x.no,x.createdAt,x.updatedAt]);
+export async function connect(items,render,groups){
+  const badge=document.querySelector('.sidefoot'),status=document.createElement('button');
+  status.className='sync-state';status.setAttribute('aria-live','polite');badge.replaceChildren(status);
+  const say=(label,state='notice',detail='')=>{status.dataset.state=state;if(status.textContent!==label)status.textContent=label;status.title=[detail,offlineReady?'离线已就绪':'',ready?'点击同步':''].filter(Boolean).join(' · ')};
+  const pending=()=>say(`未同步 · ${dirty.size} 条`,'pending',navigator.onLine?'更改已保存在本机':'已离线，更改已保存在本机');
+  const offline=()=>dirty.size?pending():say('已离线','offline','本机没有待上传的更改');
+  let ready=false,busy=false,dirty=new Set(),revs={},seen=new Map(),assets=new Set(),timer,offlineReady=false;
+  const store=()=>localStorage.setItem(key,JSON.stringify({items,revs,groups,dirty:[...dirty]}));
+  const mark=()=>{if(!ready)return;let changed=false;for(const x of items){const s=signature(x);if(seen.get(x.id)!==s){seen.set(x.id,s);dirty.add(x.id);changed=true}}if(changed){try{store();pending();clearTimeout(timer);timer=setTimeout(sync,650)}catch{say('本机保存失败，请勿关闭','error')}}};
+  function replace(x){const i=items.findIndex(y=>y.id===x.id);if(i<0)items.push(x);else items[i]=x;seen.set(x.id,signature(x));revs[x.id]=x.rev}
+  async function sync(){if(!ready||busy)return;if(!navigator.onLine){offline();return}busy=true;let redraw=false,conflict=false;
+   const progress=setTimeout(()=>say('同步中…','busy','正在与服务端交换更改'),250);if(dirty.size)say('同步中…','busy');
+   try{const gc=await fetch('/api/groups');if(gc.status===401){say('需要重新连接','auth','点击输入 Token，待同步更改会保留');return}if(!gc.ok)throw Error('无法读取分组');const fresh=await gc.json();if(JSON.stringify(fresh)!==JSON.stringify(groups)){groups.splice(0,groups.length,...fresh);redraw=true;store()}
+    for(const id of [...dirty]){const x=items.find(y=>y.id===id);if(!x)continue;if(x.g&&!groups.includes(x.g)){x.g='';seen.set(x.id,signature(x));redraw=true;store()}const copy={...x,rev:revs[id]||0},snap=signature(copy);await pushImages(copy.body,assets);const r=await fetch('/api/items/'+id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(copy)});if(r.status===401){say('需要重新连接','auth','点击输入 Token，待同步更改会保留');return}if(r.status===409){const {current}=await r.json();if(!current)throw Error('版本不一致');if(signature(current)!==signature(x)){const fork={...x,id:newID(),title:x.title+'（本机冲突副本）',next:false,no:0};items.push(fork);dirty.add(fork.id);seen.set(fork.id,signature(fork));conflict=true}replace(current);dirty.delete(id);redraw=true}else{if(!r.ok)throw Error((await r.json()).message);revs[id]=(await r.json()).rev;if(signature(x)===snap)dirty.delete(id)}store()}
+    // Never replace the editor while the user is typing or composing.
+    if(!document.activeElement?.matches('input:not(#newtitle),textarea,[contenteditable=true]')){const r=await fetch('/api/items');if(r.status===401){say('需要重新连接','auth','点击输入 Token，待同步更改会保留');return}if(!r.ok)throw Error('暂时无法读取服务端');const remote=await r.json();for(const x of remote){if(document.activeElement?.matches('input:not(#newtitle),textarea,[contenteditable=true]'))break;if(!dirty.has(x.id)&&revs[x.id]!==x.rev){replace(x);redraw=true}}if(redraw)store()}
+    if(redraw)render();conflict?say('发现冲突 · 已保留副本','pending'):dirty.size?pending():say('已同步','ok','本机更改已保存到服务端');if(dirty.size)timer=setTimeout(sync,1000)
+   }catch(e){if(!navigator.onLine)offline();else if(e.message.includes('认证'))say('需要重新连接','auth');else say(dirty.size?`未同步 · ${dirty.size} 条 · 重试`:'连接失败 · 重试','error',e.message)}finally{clearTimeout(progress);busy=false}}
+  status.onclick=async()=>{if(status.dataset.state==='auth')await login();await sync()};
+  async function start(){let cached=localStorage.getItem(key);if(cached){const data=JSON.parse(cached);items.splice(0,items.length,...data.items);if(Array.isArray(data.groups))groups.splice(0,groups.length,...data.groups);dirty=new Set(data.dirty);revs=data.revs;for(const x of items)seen.set(x.id,signature(x))}else{let r=await fetch('/api/items');if(r.status===401){await login();r=await fetch('/api/items')}if(!r.ok)throw Error('首次连接需要可用的服务端');const gc=await fetch('/api/groups');if(!gc.ok)throw Error('无法读取分组');groups.splice(0,groups.length,...await gc.json());items.length=0;for(const x of await r.json())replace(x);store()}
+    ready=true;render();dirty.size?pending():say('正在连接…','busy');void sync();window.addEventListener('offline',offline);window.addEventListener('online',sync);window.addEventListener('focus',sync);setInterval(()=>{if(!document.hidden)void sync()},15000);
+    if('serviceWorker' in navigator){try{await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;offlineReady=true;if(!dirty.size&&!busy)void sync()}catch{say('离线启动尚未就绪')}}}
+  if(!navigator.locks)throw Error('请通过 localhost 或 HTTPS 打开正式版');
+  navigator.locks.request('jot-writing-window',{ifAvailable:true},async lock=>{if(!lock){say('另一标签正在编辑，请关闭它再刷新');return}try{await start();await new Promise(()=>{})}catch(e){say('启动失败：'+e.message)}});return {mark,refreshGroups:async()=>{store();while(busy)await new Promise(r=>setTimeout(r,40));await sync()}};
+}
