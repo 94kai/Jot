@@ -5,8 +5,14 @@ export const newID=()=>crypto.getRandomValues(new Uint32Array(1))[0]*1048576+Mat
 const signature=x=>JSON.stringify([x.t,x.title,x.body,x.g,x.p,x.date,x.done,x.next,x.no,x.createdAt,x.updatedAt]);
 export async function connect(items,render,groups){
   const badge=document.querySelector('.sidefoot'),status=document.createElement('button');
-  status.className='sync-state';status.setAttribute('aria-live','polite');badge.replaceChildren(status);
-  const say=(label,state='notice',detail='')=>{status.dataset.state=state;if(status.textContent!==label)status.textContent=label;status.title=[detail,offlineReady?'离线已就绪':'',ready?'点击同步':''].filter(Boolean).join(' · ')};
+  status.className='sync-state';status.type='button';status.setAttribute('aria-live','polite');badge.replaceChildren();
+  const say=(label,state='notice',detail='')=>{
+    const host=state==='ok'?badge:document.body;
+    if(status.parentNode!==host)host.append(status);
+    status.dataset.state=state;status.disabled=!ready;
+    if(status.textContent!==label)status.textContent=label;
+    status.title=[detail,offlineReady?'离线已就绪':'',ready?'点击同步':''].filter(Boolean).join(' · ');
+  };
   const pending=()=>say(`未同步 · ${dirty.size} 条`,'pending',navigator.onLine?'更改已保存在本机':'已离线，更改已保存在本机');
   const offline=()=>dirty.size?pending():say('已离线','offline','本机没有待上传的更改');
   let ready=false,busy=false,dirty=new Set(),revs={},seen=new Map(),assets=new Set(),timer,offlineReady=false;
@@ -25,6 +31,8 @@ export async function connect(items,render,groups){
   async function start(){let cached=localStorage.getItem(key);if(cached){const data=JSON.parse(cached);items.splice(0,items.length,...data.items);if(Array.isArray(data.groups))groups.splice(0,groups.length,...data.groups);dirty=new Set(data.dirty);revs=data.revs;for(const x of items)seen.set(x.id,signature(x))}else{let r=await fetch('/api/items');if(r.status===401){await login();r=await fetch('/api/items')}if(!r.ok)throw Error('首次连接需要可用的服务端');const gc=await fetch('/api/groups');if(!gc.ok)throw Error('无法读取分组');groups.splice(0,groups.length,...await gc.json());items.length=0;for(const x of await r.json())replace(x);store()}
     ready=true;render();dirty.size?pending():say('正在连接…','busy');void sync();window.addEventListener('offline',offline);window.addEventListener('online',sync);window.addEventListener('focus',sync);setInterval(()=>{if(!document.hidden)void sync()},15000);
     if('serviceWorker' in navigator){try{await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;offlineReady=true;if(!dirty.size&&!busy)void sync()}catch{say('离线启动尚未就绪')}}}
-  if(!navigator.locks)throw Error('请通过 localhost 或 HTTPS 打开正式版');
-  navigator.locks.request('jot-writing-window',{ifAvailable:true},async lock=>{if(!lock){say('另一标签正在编辑，请关闭它再刷新');return}try{await start();await new Promise(()=>{})}catch(e){say('启动失败：'+e.message)}});return {mark,refreshGroups:async()=>{store();while(busy)await new Promise(r=>setTimeout(r,40));await sync()}};
+  say('正在打开小记…','busy');
+  if(!navigator.locks){say('请通过 localhost 或 HTTPS 打开正式版','error');return {}}
+  async function syncPending(id){if(!dirty.has(id))return;while(busy)await new Promise(r=>setTimeout(r,40));if(dirty.has(id))await sync()}
+  navigator.locks.request('jot-writing-window',{ifAvailable:true},async lock=>{if(!lock){say('另一标签正在编辑，请关闭它再刷新');return}await start();await new Promise(()=>{})}).catch(e=>say('启动失败：'+e.message,'error'));return {mark,syncPending,refreshGroups:async()=>{store();while(busy)await new Promise(r=>setTimeout(r,40));await sync()}};
 }

@@ -3,6 +3,8 @@ import {groupDialog} from './groups.js';
 import {served} from './storage.js';
 import {connect,newID} from './sync.js';
 import {mountEditor} from './writer.js';
+import {editMarkdown} from './source-dialog.js';
+import {openHistory} from './history.js';
 
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const groups=[...defaultGroups],pr=['高','中','低'],items=[];let id=0;
@@ -64,14 +66,14 @@ $('.rows').innerHTML=!a.length?'<div class="blank">没有符合条件的条目</
 
 function touch(x){x.updatedAt=new Date().toISOString()}
 let writer=null,epoch=0;let markServer,refreshGroups;function persist(){if(served){markServer?.();return}try{localStorage.setItem('jot.writer.v1',JSON.stringify(items))}catch{toast('本机存储不可用，请复制 Markdown 保留更改')}}
-async function detail(){const n=++epoch;writer?.destroy();writer=null;let x=chosen(),back='<button class="mobile" data-page="list">‹ 列表</button>';if(!x){$('.detail').innerHTML=back+'<p class="blank">选择或添加一个条目</p>';return}
+async function detail(){const n=++epoch;writer?.destroy();writer=null;let x=chosen(),back=`<button type="button" class="mobile detail-back" data-page="list" aria-label="返回条目列表" title="返回条目列表">${icon('<path d="m14.5 5-7 7 7 7" stroke-linecap="round"/>')}</button>`;if(!x){$('.detail').innerHTML=back+'<p class="blank">选择或添加一个条目</p>';return}
 let opts=(list,v,none)=>['',...list].map(s=>`<option value="${esc(s)}" ${s===v?'selected':''}>${esc(s||none)}</option>`).join('');
 const check=x.t==='TODO'?`<input type="checkbox" aria-label="完成任务" data-check="${x.id}" ${x.done?'checked':''}><span class="task-divider" aria-hidden="true"></span>`:'';
 const nextBtn=x.t==='TODO'&&!x.done?`<button class="iconbtn next-icon" data-next aria-pressed="${x.next}" aria-label="接下来" title="${x.next?'移出接下来':'加入接下来'}">${star(x.next)}</button>`:'';
 const isToday=x.date===localDay(),dateLabel=dateText(x.date)||'设置日期';
 const calendar=icon('<rect x="3" y="4" width="18" height="17" rx="4"/><path d="M3 9h18M7 13h2m2 0h2m2 0h2"/>');
 const priorityMenu=x.t==='TODO'?`<details><summary class="iconbtn" aria-label="${x.p||'无'}优先级，选择优先级" title="${x.p||'无'}优先级">${flag(x.p)}</summary><div class="action-menu">${[...pr,''].map(p=>`<button data-priority="${p}" aria-pressed="${p===x.p}">${flag(p)}${p||'无'}优先级${p===x.p?' ✓':''}</button>`).join('')}</div></details>`:'';
-$('.detail').innerHTML=`<header>${back}<div class="meta"><span class="crumb">${check}<label class="group-picker"><span aria-hidden="true">${esc(x.g||'未分组')}</span><select id="grp" aria-label="所属分组" title="更改分组">${opts(groups,x.g,'未分组')}</select></label></span><label class="date-control ${isToday?'is-today':''}">${calendar}${dateLabel}<input id="date" type="date" aria-label="设置日期" value="${esc(x.date)}"></label></div><div class="detail-actions">${priorityMenu}${nextBtn}<details><summary class="iconbtn" aria-label="更多条目操作">···</summary><div class="action-menu"><button data-info>详情</button><button data-source>查看 Markdown</button><button data-convert>转为${x.t==='TODO'?'笔记':'待办'}</button></div></details></div></header>
+$('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${back}<div class="meta"><span class="crumb">${check}<label class="group-picker"><span aria-hidden="true">${esc(x.g||'未分组')}</span><select id="grp" aria-label="所属分组" title="更改分组">${opts(groups,x.g,'未分组')}</select></label></span><label class="date-control ${isToday?'is-today':''}">${calendar}${dateLabel}<input id="date" type="date" aria-label="设置日期" value="${esc(x.date)}"></label></div><div class="detail-actions">${priorityMenu}${nextBtn}<details><summary class="iconbtn" aria-label="更多条目操作">···</summary><div class="action-menu"><button data-info>详情</button><button data-history>历史版本</button><button data-source>显示 Markdown</button><button data-convert>转为${x.t==='TODO'?'笔记':'待办'}</button></div></details></div></header>
 <article><h1 class="${x.t==='TODO'?'task-title':''}"><input class="titlefield" aria-label="标题" value="${esc(x.title)}"></h1>
 
 <div class="writing-area"><div class="tools" aria-label="编辑工具"><button data-action="table">▦ 表格</button><button data-action="image">▧ 图片</button><button data-action="row" hidden>＋ 行</button><button data-action="col" hidden>＋ 列</button><button data-action="delrow" hidden>删行</button><button data-action="delcol" hidden>删列</button></div><input id="file" type="file" accept="image/*" hidden><div id="writer"></div></div></article>`;const host=$('#writer');try{const w=await mountEditor(host,x.body,pic,body=>{if(n===epoch&&body!==x.body){x.body=body;touch(x);persist();const brief=document.querySelector(`[data-item="${x.id}"] span`);if(brief)brief.textContent=body.split('\n')[0]||'暂无正文'}},toast);if(n!==epoch){w.destroy();return}writer=w;$('#file').onchange=e=>{if(e.target.files[0])w.image(e.target.files[0]);e.target.value=''}}catch(err){console.error(err);if(n===epoch)host.textContent='编辑器未能启动：'+err.message}}
@@ -91,7 +93,8 @@ if('priority' in d){if(chosen().p===d.priority)return;touch(chosen());chosen().p
 if(d.page){page(d.page);return}
 if(b.id==='kind'){kind=kind==='TODO'?'笔记':'TODO';updateComposer();$('#newtitle').focus();return}
 if('convert' in d){let x=chosen();touch(x);x.t=x.t==='TODO'?'笔记':'TODO';x.done=false;x.next=false;x.no=0;render();return}
-if(d.source!==undefined){let dlg=document.createElement('dialog');dlg.innerHTML='<h3>Markdown 源码</h3><textarea readonly aria-label="Markdown 源码"></textarea><button>关闭</button>';document.body.append(dlg);dlg.querySelector('textarea').value=chosen().body;dlg.querySelector('button').onclick=()=>dlg.close();dlg.onclose=()=>dlg.remove();dlg.showModal();return}
+if('history' in d){const x=chosen();if(served)openHistory(x,()=>syncPending?.(x.id));else toast('历史版本仅在连接 Jot 服务时可用');return}
+if('source' in d){const id=chosen().id;editMarkdown(chosen(),(original,body)=>{const x=items.find(it=>it.id===id);if(!x||x.body!==original)return false;x.body=body;touch(x);render();return true});return}
 if(d.action){if(d.action==='image')$('#file').click();else writer?.act(d.action);return}
 if(d.next!==undefined){let x=chosen();if(!x.next&&nextCount()>=3){toast('「接下来」最多放 3 件，先移出一件');return}touch(x);x.next=!x.next;if(x.next)x.no=Math.max(0,...items.filter(y=>y.next&&y!==x).map(y=>y.no))+1;render();return}
 if(d.move!==undefined){let list=visible(),i=list.findIndex(z=>z.id===+d.move),j=i+Number(b.getAttribute("d"));if(j<0||j>=list.length)return;touch(list[i]);touch(list[j]);[list[i].no,list[j].no]=[list[j].no,list[i].no];render();return}
@@ -120,4 +123,5 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){const m=document.querySelector('.detail-actions details[open]');if(m){m.open=false;m.querySelector('summary').focus()}}
 },true);
 $('.compose').onsubmit=e=>{e.preventDefault();let v=$('#newtitle').value.trim();if(!v)return;let x=add({t:kind,title:v,g:!query&&groups.includes(view)?view:'',p:kind==='TODO'&&!query&&['高优先级','中优先级','低优先级'].includes(view)?view[0]:''});sel=x.id;editing=false;fold.delete(x.g||'未分组');$('#newtitle').value='';kind='TODO';render();page('list');toast(visible().includes(x)?'已添加':'已添加，当前筛选未展示')};
-if(served){items.length=0;$('.app').inert=true;document.querySelector('.sidefoot').textContent='正在打开小记…';connect(items,()=>{$('.app').inert=false;render();focusOnReturn()},groups).then(mark=>{markServer=mark.mark;refreshGroups=mark.refreshGroups}).catch(e=>{$('.sidefoot').textContent=e.message})}else{render();focusOnReturn()}
+let syncPending;
+if(served){items.length=0;$('.app').inert=true;connect(items,()=>{$('.app').inert=false;render();focusOnReturn()},groups).then(mark=>{markServer=mark.mark;syncPending=mark.syncPending;refreshGroups=mark.refreshGroups})}else{render();focusOnReturn()}
