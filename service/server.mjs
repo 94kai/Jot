@@ -22,6 +22,7 @@ const fail=(code,message)=>{throw Object.assign(new Error(message),{code})};
 async function bytes(req,limit){const chunks=[];let n=0;for await(const b of req){if((n+=b.length)>limit)fail(413,'内容过大');chunks.push(b)}return Buffer.concat(chunks)}
 const atomic=(name,content,flush=false)=>{const tmp=name+'.'+randomUUID()+'.tmp';fs.writeFileSync(tmp,content,{mode:0o600,flush});fs.renameSync(tmp,name)};
 const notePath=id=>path.join(notes,id+'.md');
+const trash=path.join(root,'trash'),trashPath=id=>path.join(trash,id+'.md');
 const historyRoot=path.join(root,'history');
 const historyDir=id=>path.join(historyRoot,String(id));
 const checkpointMs=60*1000,lastCheckpoint=new Map();
@@ -99,11 +100,21 @@ try{
   const historyMatch=url.match(/^\/api\/items\/([1-9]\d{0,15})\/history(?:\/([1-9]\d{0,15}))?$/);
   if(historyMatch&&req.method==='GET')return send(200,history(historyMatch[1],historyMatch[2]));
   const match=url.match(/^\/api\/items\/([1-9]\d{0,15})$/);
+  if(match&&req.method==='DELETE'){
+    const id=Number(match[1]),raw=await bytes(req,1024);let rev;
+    try{({rev}=JSON.parse(raw))}catch{fail(400,'JSON 格式错误')}
+    if(!Number.isSafeInteger(id)||!Number.isSafeInteger(rev)||rev<0)fail(400,'条目编号或版本无效');
+    if(!fs.existsSync(notePath(id)))fail(404,'条目不存在');
+    const current=read(id);if(current.rev!==rev)return send(409,{current});
+    fs.mkdirSync(trash,{recursive:true,mode:0o700});
+    if(fs.existsSync(trashPath(id)))fail(409,'回收站已有同编号条目');
+    fs.renameSync(notePath(id),trashPath(id));lastCheckpoint.delete(id);
+    flushDir(trash);flushDir(notes);flushDir(root);return send(200,{ok:true})}
   if(match&&req.method==='PUT'){
     const id=Number(match[1]);let x;try{x=JSON.parse(await bytes(req,4*1024*1024))}catch(e){if(e.code===413)throw e;fail(400,'JSON 格式错误')}
     if(!x||!Number.isSafeInteger(id)||x.id!==id||!Number.isInteger(x.rev)||!['TODO','笔记'].includes(x.t)||!['','中','高','低'].includes(x.p)||(x.g!==''&&!catalog().includes(x.g))||typeof x.title!=='string'||typeof x.body!=='string'||!['done','next'].every(k=>typeof x[k]==='boolean')||!Number.isFinite(x.no)||typeof x.date!=='string'||!/^$|^\d{4}-\d{2}-\d{2}$/.test(x.date))fail(400,'条目格式错误');
-    const exists=fs.existsSync(path.join(notes,id+'.md')),prev=exists?read(id):null;
-    if((prev?.rev||0)!==x.rev)return send(409,{current:prev});
+    const prev=fs.existsSync(notePath(id))?read(id):null;
+    if((prev?.rev??0)!==x.rev||(!prev&&fs.existsSync(trashPath(id))))return send(409,{current:prev});
     if(x.next&&(x.done||x.t!=='TODO'||all().filter(y=>y.next&&y.id!==id).length>=3))fail(422,'接下来最多三条未完成待办');
     const meta=Object.fromEntries(['id','t','title','g','p','date','done','next','no'].map(k=>[k,x[k]]));const now=new Date().toISOString();meta.createdAt=prev?.createdAt||(Number.isFinite(Date.parse(x.createdAt))?new Date(x.createdAt).toISOString():now);meta.updatedAt=Number.isFinite(Date.parse(x.updatedAt))?new Date(x.updatedAt).toISOString():now;meta.rev=x.rev+1;
     writeNote(meta,x.body,prev);return send(200,{rev:meta.rev})}
