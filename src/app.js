@@ -20,6 +20,7 @@ add({t:'笔记',title:'路上想到的一句话',body:'先记下来，之后再�
 if(!served)try{const saved=JSON.parse(localStorage.getItem('jot.writer.v1'));if(Array.isArray(saved)){items.splice(0,items.length,...saved);id=Math.max(0,...items.map(x=>x.id))}}catch{}
 if(!served)try{const g=JSON.parse(localStorage.getItem('jot.preview.groups'));if(Array.isArray(g)&&g.every(validGroup))groups.splice(0,groups.length,...g)}catch{}
 let view='所有',filter='全部',query='',sel=hero.id,kind='TODO',editing=false,fold=new Set();
+let trash=[],trashSel=0,trashState='idle',trashLoading=false,trashBusy=false;
 const nextCount=()=>items.filter(x=>x.next&&!x.done).length;
 const activePriority=x=>x.t==='TODO'?x.p:'';
 const isInbox=x=>!x.g&&!activePriority(x)&&!x.date&&!x.next&&!x.done;
@@ -34,7 +35,7 @@ const chosen=()=>items.find(x=>x.id===sel),page=p=>$('.app').dataset.page=p;
 try{$('.app').dataset.navCollapsed=String(localStorage.getItem('jot.ui.navCollapsed')==='true')}catch{}
 let timer;function toast(s){$('.toast').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('.toast').textContent='',2200)}
 const canvas=document.createElement('canvas');canvas.width=900;canvas.height=230;const c=canvas.getContext('2d');c.fillStyle='#e2e7bd';c.fillRect(0,0,900,230);c.fillStyle='#294f3c';c.save();c.translate(762,138);c.rotate(.44);c.beginPath();c.ellipse(0,0,152,222,0,0,Math.PI*2);c.clip();for(let i=-170;i<170;i+=16)c.fillRect(i,-240,9,480);c.restore();c.fillStyle='#294f3c';c.font='bold 20px ui-monospace,monospace';c.fillText('PAPER WALK   /   VOL. 04',38,56);c.font='bold 58px Songti SC,serif';c.fillText('纸上漫游',34,132);c.font='21px sans-serif';c.fillText('独立出版物展　·　周末特别场',38,184);const pic=canvas.toDataURL('image/png');
-const icons={inbox:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 13h5l2 3h4l2-3h5"/><path d="M5 5h14l2 8v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5z"/></svg>',all:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',next:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',done:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></svg>'};
+const icons={inbox:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 13h5l2 3h4l2-3h5"/><path d="M5 5h14l2 8v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5z"/></svg>',all:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',next:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',done:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></svg>',trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>'};
 function nav(v,ic){const n=items.filter(x=>byType(x,v)&&match(x,v)).length;return `<button class="nav ${view===v&&!query?'active':''}" data-view="${esc(v)}">${ic?`<span class="ic">${ic}</span>`:''}<span class="nav-label">${esc(v)}</span><span class="num">${n}</span></button>`}
 const icon=(shape,fill='none')=>`<svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="${fill}">${shape}</svg>`;
 const flag=p=>`<span class="flag" data-level="${p}">${icon('<path d="M5 21V3m0 1h14l-3 5 3 5H5z"/>',p?'currentColor':'none')}</span>`;
@@ -46,6 +47,20 @@ function rowDate(x){if(!x.date)return '';const today=localDay(),overdue=x.date<t
 function timeLabel(stamp,legacy){
   if(stamp&&Number.isFinite(Date.parse(stamp)))return new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(stamp));
   return legacy?legacy+'（仅记录日期）':'未记录';
+}
+const dayKey=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+function deletedLabel(iso){
+  const d=new Date(iso);if(!Number.isFinite(d.getTime()))return '时间未知';
+  const hm=`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+  if(dayKey(d)===localDay())return `今天 ${hm}`;
+  const y=new Date();y.setDate(y.getDate()-1);
+  if(dayKey(d)===dayKey(y))return `昨天 ${hm}`;
+  return `${d.getFullYear()===new Date().getFullYear()?'':d.getFullYear()+'年'}${d.getMonth()+1}月${d.getDate()}日 ${hm}`;
+}
+function expiryLabel(iso){
+  const at=Date.parse(iso);if(!Number.isFinite(at))return '即将清除';
+  const days=Math.ceil((at-Date.now())/86400000);
+  return days<=0?'即将清除':`${days} 天后清除`;
 }
 function showInfo(x){const dlg=document.createElement('dialog');dlg.className='item-info';dlg.setAttribute('aria-label','条目详情');dlg.innerHTML=`<h3>详情</h3><dl><dt>创建时间</dt><dd>${esc(timeLabel(x.createdAt))}</dd><dt>最后编辑时间</dt><dd>${esc(timeLabel(x.updatedAt,x.updated))}</dd></dl><button autofocus>关闭</button>`;document.body.append(dlg);dlg.querySelector('button').onclick=()=>dlg.close();dlg.onclose=()=>dlg.remove();dlg.showModal()}
 function row(x){let lead=x.t==='TODO'?`<input aria-label="切换任务完成状态" type="checkbox" data-check="${x.id}" ${x.done?'checked':''}>`:`<span class="noteicon">${typeIcon(false)}</span>`;if(view==='接下来'&&!query)lead=`<span class="rank">${x.no}</span>`+lead;const meta=[
@@ -62,17 +77,87 @@ function updateComposer(){
   input.placeholder=todo?`添加待办…　${todoShortcut}`:'添加笔记…';$('.compose .send').hidden=!input.value.trim();
 }
 $('#newtitle').addEventListener('input',()=>{$('.compose .send').hidden=!$('#newtitle').value.trim()});
-function render(){if(![...groups,'所有','已完成','收集箱','接下来',...pr.map(p=>p+'优先级')].includes(view))view='所有';persist();let a=visible();if(!a.some(x=>x.id===sel)){sel=a[0]?.id;editing=false}
-$('nav').innerHTML=nav('接下来',icons.next)+nav('收集箱',icons.inbox)+nav('已完成',icons.done)+nav('所有',icons.all)+ '<div class="sub group-head">分组<button data-groups aria-label="管理分组" title="添加或删除分组">＋</button></div>'+groups.map(v=>nav(v,'')).join('')+'<div class="sub">优先级</div>'+pr.map((v,i)=>nav(v+'优先级',`<span class="ic" style="color:${['#b25648','#b5742e','#7d99b4'][i]}">⚑</span>`)).join('');
-$('#heading').textContent=query?'搜索结果':view;
-$('.segments').innerHTML=['全部','TODO','笔记'].map(v=>`<button aria-pressed="${filter===v}" data-filter="${v}" class="${filter===v?'sel':''}">${v==='TODO'?'待办':v}</button>`).join('');
-completedToggle.setAttribute('aria-pressed',String(completedShown()));completedToggle.hidden=view==='已完成';
-updateComposer();
-$('.rows').innerHTML=!a.length?'<div class="blank">没有符合条件的条目</div>':view==='所有'&&!query?[...groups,'未分组'].map(g=>{let r=a.filter(x=>(x.g||'未分组')===g);if(!r.length)return'';return `<button class="group" data-fold="${esc(g)}"><span class="chev">${fold.has(g)?'▶':'▼'}</span>${esc(g)}<span class="gline"></span><small>${r.length}</small></button>`+(fold.has(g)?'':r.map(row).join(''))}).join(''):a.map(row).join('');detail()}
+function trashNav(){return `<button class="nav ${view==='回收站'&&!query?'active':''}" data-view="回收站"><span class="ic">${icons.trash}</span><span class="nav-label">回收站</span><span class="num" data-trash-count>${trashState==='ready'?trash.length:''}</span></button>`}
+function updateTrashBadge(){const n=document.querySelector('[data-trash-count]');if(n)n.textContent=trashState==='ready'?trash.length:''}
+function trashRows(){
+  if(trashState==='loading')return '<div class="blank">正在读取回收站…</div>';
+  if(trashState==='error'&&!trash.length)return `<div class="blank trash-empty"><strong>无法读取回收站</strong><small>${navigator.onLine?'服务端暂时没有响应，请稍后重试。':'回收站需要连接 Jot 服务。'}</small><button class="trash-retry" data-trash-reload>重新读取</button></div>`;
+  if(!trash.length)return '<div class="blank trash-empty"><strong>回收站是空的</strong><small>删除的待办和笔记会在这里保留 30 天，到期自动彻底删除。</small></div>';
+  return trash.map(t=>`<div class="item trash-item ${t.id===trashSel?'chosen':''}"><span class="noteicon">${t.t==='TODO'?typeIcon(true):typeIcon(false)}</span><button class="entry" data-trash-item="${t.id}"><b>${esc(t.title||'无标题')}</b><span>${esc((t.body||'').split('\n')[0]||'暂无正文')}</span><small><span class="row-date">删除于 ${esc(deletedLabel(t.deletedAt))}</span><span class="trash-expiry">${esc(expiryLabel(t.expiresAt))}</span>${t.g?`<span class="tagpill">${esc(t.g)}</span>`:''}</small></button></div>`).join('');
+}
+async function loadTrash(){
+  if(trashLoading)return;trashLoading=true;
+  try{const r=await fetch('/api/trash',{cache:'no-store'});if(r.ok){trash=await r.json();trashState='ready'}else{trashState='error';if(r.status===401)toast('请重新连接 Jot')}}catch{trashState='error'}
+  trashLoading=false;
+  if(!trash.some(t=>t.id===trashSel))trashSel=trash[0]?.id;
+  render();
+}
+async function prefetchTrash(){
+  if(trashState!=='idle'||trashLoading)return;
+  try{const r=await fetch('/api/trash',{cache:'no-store'});if(!r.ok)return;trash=await r.json();trashState='ready';updateTrashBadge()}catch{}
+}
+async function restoreTrash(id){
+  if(trashBusy)return;trashBusy=true;
+  try{
+    const r=await fetch('/api/trash/'+id+'/restore',{method:'POST'});
+    if(r.status===401){toast('请重新连接后再还原');return}
+    if(r.status===409)throw Error('已有同编号条目，无法还原');
+    if(!r.ok&&r.status!==404)throw Error('还原失败，请重试');
+    const note=r.status===404?null:await r.json();
+    trash=trash.filter(t=>t.id!==id);
+    if(!trash.some(t=>t.id===trashSel))trashSel=trash[0]?.id;
+    if(note)adopt?.(note);
+    toast(r.status===404?'条目已不存在':'已还原');
+    render();
+  }catch(e){toast(e.message||'还原失败，请重试')}finally{trashBusy=false}
+}
+async function purgeTrashItem(id){
+  const item=trash.find(t=>t.id===id);if(!item)return;
+  if(!confirm(`彻底删除「${item.title||'无标题'}」？\n此操作不可恢复。`))return;
+  if(trashBusy)return;trashBusy=true;
+  try{
+    const r=await fetch('/api/trash/'+id,{method:'DELETE'});
+    if(r.status===401){toast('请重新连接后再删除');return}
+    if(!r.ok&&r.status!==404)throw Error('彻底删除失败，请重试');
+    trash=trash.filter(t=>t.id!==id);
+    if(!trash.some(t=>t.id===trashSel))trashSel=trash[0]?.id;
+    toast(r.status===404?'条目已不存在':'已彻底删除');
+    render();
+  }catch(e){toast(e.message||'彻底删除失败，请重试')}finally{trashBusy=false}
+}
+async function trashDetail(n){
+  const back=`<button type="button" class="mobile detail-back" data-page="list" aria-label="返回回收站" title="返回回收站">${icon('<path d="m14.5 5-7 7 7 7" stroke-linecap="round"/>')}</button>`;
+  const t=trash.find(x=>x.id===trashSel);
+  if(!t){$('.detail').innerHTML=back+`<div class="trash-blank">${icon('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>')}<p>${trashState==='loading'?'正在读取回收站…':trashState==='error'?'回收站未能打开':'回收站是空的'}</p><small>删除的待办和笔记会在这里保留 30 天，到期自动彻底删除。</small></div>`;return}
+  const expires=new Date(t.expiresAt),expiryText=Number.isFinite(expires.getTime())?`${expires.getFullYear()}年${expires.getMonth()+1}月${expires.getDate()}日`:'';
+  $('.detail').innerHTML=`<header data-kind="回收站">${back}<div class="meta"><span class="crumb trash-crumb">${icon('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>')}<span>删除于 ${esc(deletedLabel(t.deletedAt))}</span></span></div><div class="detail-actions"><button type="button" class="trash-btn" data-trash-restore="${t.id}">${icon('<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-2"/>')}还原</button><button type="button" class="trash-btn danger" data-trash-purge="${t.id}">${icon('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>')}彻底删除</button></div></header><article class="trash-article"><h1>${esc(t.title||'无标题')}</h1><div class="trash-notice">${icon('<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5m0 3.5v.01" stroke-linecap="round"/>')}<span>${t.t==='TODO'?'待办':'笔记'}已移入回收站，${esc(expiryLabel(t.expiresAt))}${expiryText?`（${esc(expiryText)}）`:''}。</span></div><div id="trash-writer"></div></article>`;
+  const host=$('#trash-writer');
+  try{const w=await mountEditor(host,t.body,pic,()=>{},toast,{readOnly:true});if(n!==epoch){w.destroy();return}writer=w}catch(err){console.error(err);if(n===epoch)host.textContent='正文未能显示：'+err.message}
+}
+function render(){
+  if(![...groups,'所有','已完成','收集箱','接下来','回收站',...pr.map(p=>p+'优先级')].includes(view))view='所有';
+  persist();
+  const trashView=view==='回收站';let a=[];
+  if(trashView){
+    if(trashState==='idle'){trashState='loading';void loadTrash()}
+    if(!trash.some(t=>t.id===trashSel))trashSel=trash[0]?.id;
+  }else{a=visible();if(!a.some(x=>x.id===sel)){sel=a[0]?.id;editing=false}}
+  $('nav').innerHTML=nav('接下来',icons.next)+nav('收集箱',icons.inbox)+nav('已完成',icons.done)+nav('所有',icons.all)+(served?trashNav():'')+'<div class="sub group-head">分组<button data-groups aria-label="管理分组" title="添加或删除分组">＋</button></div>'+groups.map(v=>nav(v,'')).join('')+'<div class="sub">优先级</div>'+pr.map((v,i)=>nav(v+'优先级',`<span class="ic" style="color:${['#b25648','#b5742e','#7d99b4'][i]}">⚑</span>`)).join('');
+  $('#heading').textContent=trashView?'回收站':query?'搜索结果':view;
+  $('.segments').innerHTML=trashView?'<span class="trash-caption">保留 30 天，到期自动彻底删除</span>':['全部','TODO','笔记'].map(v=>`<button aria-pressed="${filter===v}" data-filter="${v}" class="${filter===v?'sel':''}">${v==='TODO'?'待办':v}</button>`).join('');
+  completedToggle.setAttribute('aria-pressed',String(completedShown()));completedToggle.hidden=trashView||view==='已完成';
+  $('.compose').hidden=trashView;
+  updateComposer();
+  if(trashView)$('.rows').innerHTML=trashRows();
+  else if(!a.length)$('.rows').innerHTML='<div class="blank">没有符合条件的条目</div>';
+  else if(view==='所有'&&!query)$('.rows').innerHTML=[...groups,'未分组'].map(g=>{let r=a.filter(x=>(x.g||'未分组')===g);if(!r.length)return'';return `<button class="group" data-fold="${esc(g)}"><span class="chev">${fold.has(g)?'▶':'▼'}</span>${esc(g)}<span class="gline"></span><small>${r.length}</small></button>`+(fold.has(g)?'':r.map(row).join(''))}).join('');
+  else $('.rows').innerHTML=a.map(row).join('');
+  detail();
+}
 
 function touch(x){x.updatedAt=new Date().toISOString()}
 let writer=null,epoch=0;let markServer,refreshGroups;function persist(){if(served){markServer?.();return}try{localStorage.setItem('jot.writer.v1',JSON.stringify(items))}catch{toast('本机存储不可用，请复制 Markdown 保留更改')}}
-async function detail(){const n=++epoch;writer?.destroy();writer=null;let x=chosen(),back=`<button type="button" class="mobile detail-back" data-page="list" aria-label="返回条目列表" title="返回条目列表">${icon('<path d="m14.5 5-7 7 7 7" stroke-linecap="round"/>')}</button>`;if(!x){$('.detail').innerHTML=back+'<p class="blank">选择或添加一个条目</p>';return}
+async function detail(){const n=++epoch;writer?.destroy();writer=null;if(view==='回收站')return trashDetail(n);let x=chosen(),back=`<button type="button" class="mobile detail-back" data-page="list" aria-label="返回条目列表" title="返回条目列表">${icon('<path d="m14.5 5-7 7 7 7" stroke-linecap="round"/>')}</button>`;if(!x){$('.detail').innerHTML=back+'<p class="blank">选择或添加一个条目</p>';return}
 let opts=(list,v,none)=>['',...list].map(s=>`<option value="${esc(s)}" ${s===v?'selected':''}>${esc(s||none)}</option>`).join('');
 const check=x.t==='TODO'?`<input type="checkbox" aria-label="完成任务" data-check="${x.id}" ${x.done?'checked':''}><span class="task-divider" aria-hidden="true"></span>`:'';
 const nextBtn=x.t==='TODO'&&!x.done?`<button class="iconbtn next-icon" data-next aria-pressed="${x.next}" aria-label="接下来" title="${x.next?'移出接下来':'加入接下来'}">${star(x.next)}</button>`:'';
@@ -84,6 +169,10 @@ $('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${
 
 <div class="writing-area"><div class="tools" aria-label="编辑工具"><button data-action="table">▦ 表格</button><button data-action="image">▧ 图片</button><button data-action="row" hidden>＋ 行</button><button data-action="col" hidden>＋ 列</button><button data-action="delrow" hidden>删行</button><button data-action="delcol" hidden>删列</button></div><input id="file" type="file" accept="image/*" hidden><div id="writer"></div></div></article>`;const host=$('#writer');try{const w=await mountEditor(host,x.body,pic,body=>{if(n===epoch&&body!==x.body){x.body=body;touch(x);persist();const brief=document.querySelector(`[data-item="${x.id}"] span`);if(brief)brief.textContent=body.split('\n')[0]||'暂无正文'}},toast);if(n!==epoch){w.destroy();return}writer=w;$('#file').onchange=e=>{if(e.target.files[0])w.image(e.target.files[0]);e.target.value=''}}catch(err){console.error(err);if(n===epoch)host.textContent='编辑器未能启动：'+err.message}}
 document.addEventListener('click',async e=>{const menu=e.target.closest('details');document.querySelectorAll('.detail-actions details[open]').forEach(m=>{if(m!==menu)m.open=false});let b=e.target.closest('button');if(!b)return;const d=b.dataset;if(menu)menu.open=false;
+if('trashItem' in d){trashSel=+d.trashItem;page('detail');render();return}
+if('trashRestore' in d){void restoreTrash(+d.trashRestore);return}
+if('trashPurge' in d){void purgeTrashItem(+d.trashPurge);return}
+if('trashReload' in d){trashState='loading';render();void loadTrash();return}
 if('groups' in d){groupDialog(groups,async(op,name)=>{
   if(!validGroup(name))throw Error('请输入 1–32 个字符的名称，且不能与系统入口重名');
   if(op==='add'&&groups.includes(name))throw Error('分组已存在');
@@ -96,8 +185,8 @@ if('groups' in d){groupDialog(groups,async(op,name)=>{
 });return}
 if('info' in d){showInfo(chosen());return}
 if('deleteItem' in d){const x=chosen();if(!x)return;const label=x.t==='TODO'?'待办':'笔记';
-  if(!confirm(`删除${label}「${x.title||'无标题'}」？\n${served?'同步后，其他设备也将移除这条记录。':'此操作将从当前浏览器移除这条记录。'}`))return;
-  try{if(served)await removeItem(x.id);else{items.splice(items.indexOf(x),1);render()}if(!chosen()||matchMedia('(width < 600px)').matches)page('list');toast(`已删除${label}`)}catch(err){toast(err.message||'删除失败，请重试')}return}
+  if(!confirm(`删除${label}「${x.title||'无标题'}」？\n${served?'将移到回收站，保留 30 天后自动彻底删除。':'此操作将从当前浏览器移除这条记录。'}`))return;
+  try{if(served){await removeItem(x.id);if(trashState==='ready'&&!trash.some(t=>t.id===x.id)){trash.unshift({...x,deletedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+30*864e5).toISOString()});render()}}else{items.splice(items.indexOf(x),1);render()}if(!chosen()||matchMedia('(width < 600px)').matches)page('list');toast(`已删除${label}`)}catch(err){toast(err.message||'删除失败，请重试')}return}
 if('priority' in d){if(chosen().p===d.priority)return;touch(chosen());chosen().p=d.priority;render();return}
 if(d.nav){const close=d.nav==='close';if(matchMedia('(width > 820px)').matches){$('.app').dataset.navCollapsed=String(close);try{localStorage.setItem('jot.ui.navCollapsed',String(close))}catch{}}else page(close?'list':'side');$(close?'.nav-open':'.nav-close').focus();return}
 if(d.page){page(d.page);return}
@@ -108,15 +197,16 @@ if('source' in d){const id=chosen().id;editMarkdown(chosen(),(original,body)=>{c
 if(d.action){if(d.action==='image')$('#file').click();else writer?.act(d.action);return}
 if(d.next!==undefined){let x=chosen();if(!x.next&&nextCount()>=3){toast('「接下来」最多放 3 件，先移出一件');return}touch(x);x.next=!x.next;if(x.next)x.no=Math.max(0,...items.filter(y=>y.next&&y!==x).map(y=>y.no))+1;render();return}
 if(d.move!==undefined){let list=visible(),i=list.findIndex(z=>z.id===+d.move),j=i+Number(b.getAttribute("d"));if(j<0||j>=list.length)return;touch(list[i]);touch(list[j]);[list[i].no,list[j].no]=[list[j].no,list[i].no];render();return}
-if(d.view||d.filter||d.item||d.fold){if(d.view){view=d.view;query='';$('#q').value='';editing=false;page('list')}if(d.filter){filter=d.filter;editing=false}if(d.item){sel=+d.item;editing=false;page('detail')}if(d.fold)fold.has(d.fold)?fold.delete(d.fold):fold.add(d.fold);render()}});
+if(d.view||d.filter||d.item||d.fold){if(d.view){view=d.view;query='';$('#q').value='';editing=false;if(view==='回收站'&&trashState==='ready'){trashState='loading';void loadTrash()}page('list')}if(d.filter){filter=d.filter;editing=false}if(d.item){sel=+d.item;editing=false;page('detail')}if(d.fold)fold.has(d.fold)?fold.delete(d.fold):fold.add(d.fold);render()}});
 document.addEventListener('change',e=>{let el=e.target;if(el.matches('.titlefield')){let x=chosen();const title=el.value.trim()||'无标题';if(title!==x.title)touch(x);x.title=title;el.value=x.title;persist();const b=document.querySelector(`[data-item="${x.id}"] b`);if(b)b.textContent=x.title;return}if(el.dataset.check){let t=items.find(x=>x.id===+el.dataset.check);touch(t);t.done=el.checked;if(t.done)t.next=false;render()}else if(['type','grp','prio','date'].includes(el.id)){touch(chosen());chosen()[{type:'t',grp:'g',prio:'p',date:'date'}[el.id]]=el.value;if(chosen().t!=="TODO"){chosen().next=false;chosen().done=false}render()}});
-$('#q').oninput=e=>{query=e.target.value.trim();editing=false;render()};$('#q').onkeydown=e=>{if(e.key==='Enter')page('list')};
-function quickTodo(){kind='TODO';page('list');updateComposer();$('#newtitle').focus()}
+$('#q').oninput=e=>{query=e.target.value.trim();editing=false;if(query&&view==='回收站')view='所有';render()};$('#q').onkeydown=e=>{if(e.key==='Enter')page('list')};
+function quickTodo(){kind='TODO';if(view==='回收站'){view='所有';query='';$('#q').value='';render()}page('list');updateComposer();$('#newtitle').focus()}
 // Window activation and tab visibility can both fire for the same return.
 let awaitingForeground=true;
 function focusOnReturn(){
   if(!awaitingForeground||document.hidden||!document.hasFocus()||$('.app').inert)return;
   awaitingForeground=false;
+  if(view==='回收站')return;
   if(document.querySelector('dialog[open]'))return;
   // Keep a partially written note draft in its original mode.
   if(kind==='笔记'&&$('#newtitle').value){page('list');$('#newtitle').focus();return}
@@ -133,5 +223,5 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){const m=document.querySelector('.detail-actions details[open]');if(m){m.open=false;m.querySelector('summary').focus()}}
 },true);
 $('.compose').onsubmit=e=>{e.preventDefault();let v=$('#newtitle').value.trim();if(!v)return;let x=add({t:kind,title:v,g:!query&&groups.includes(view)?view:'',p:kind==='TODO'&&!query&&['高优先级','中优先级','低优先级'].includes(view)?view[0]:''});sel=x.id;editing=false;fold.delete(x.g||'未分组');$('#newtitle').value='';kind='TODO';render();page('list');toast(visible().includes(x)?'已添加':'已添加，当前筛选未展示')};
-let syncPending,removeItem;
-if(served){items.length=0;$('.app').inert=true;connect(items,()=>{$('.app').inert=false;render();focusOnReturn()},groups).then(mark=>{markServer=mark.mark;syncPending=mark.syncPending;removeItem=mark.removeItem;refreshGroups=mark.refreshGroups})}else{render();focusOnReturn()}
+let syncPending,removeItem,adopt;
+if(served){items.length=0;$('.app').inert=true;connect(items,()=>{$('.app').inert=false;render();focusOnReturn()},groups).then(mark=>{markServer=mark.mark;syncPending=mark.syncPending;removeItem=mark.removeItem;adopt=mark.adopt;refreshGroups=mark.refreshGroups;mark.onReady(()=>void prefetchTrash())})}else{render();focusOnReturn()}

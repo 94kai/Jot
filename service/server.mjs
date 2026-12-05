@@ -25,6 +25,7 @@ const notePath=id=>path.join(notes,id+'.md');
 const trash=path.join(root,'trash'),trashPath=id=>path.join(trash,id+'.md');
 const historyRoot=path.join(root,'history');
 const historyDir=id=>path.join(historyRoot,String(id));
+const trashTtl=30*24*60*60*1000;
 const checkpointMs=60*1000,lastCheckpoint=new Map();
 function archivedRevs(dir){return fs.existsSync(dir)?fs.readdirSync(dir).filter(f=>/^[1-9]\d*\.md$/.test(f)).map(f=>Number(f.slice(0,-3))).sort((a,b)=>a-b):[]}
 function checkpointDue(id,dir){
@@ -71,6 +72,29 @@ function history(id,requested){
   }).reverse();
   return {current,versions};
 }
+// The trash keeps the note byte-for-byte; the file mtime records when it was deleted.
+function purgeTrash(){
+  if(!fs.existsSync(trash))return 0;
+  const cutoff=Date.now()-trashTtl;let removed=0;
+  for(const f of fs.readdirSync(trash)){
+    if(!/^\d+\.md$/.test(f))continue;
+    const file=path.join(trash,f);
+    try{if(fs.statSync(file).mtimeMs<cutoff){fs.unlinkSync(file);removed++}}catch{}
+  }
+  return removed;
+}
+function trashNote(id,file){
+  const at=fs.statSync(file).mtimeMs;
+  return {...readFile(file),id,deletedAt:new Date(at).toISOString(),expiresAt:new Date(at+trashTtl).toISOString()};
+}
+function trashNotes(){
+  purgeTrash();
+  if(!fs.existsSync(trash))return [];
+  return fs.readdirSync(trash).filter(f=>/^\d+\.md$/.test(f)).flatMap(f=>{
+    const id=Number(f.slice(0,-3));
+    try{return Number.isSafeInteger(id)?[trashNote(id,path.join(trash,f))]:[]}catch{return []}
+  }).sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt));
+}
 const all=()=>fs.readdirSync(notes).filter(f=>/^\d+\.md$/.test(f)).map(f=>read(f.slice(0,-3)));
 const catalogFile=path.join(root,'groups.json');
 const catalog=()=>fs.existsSync(catalogFile)?JSON.parse(fs.readFileSync(catalogFile,'utf8')):[...defaultGroups];
@@ -97,6 +121,21 @@ try{
     }
   }
   if(url==='/api/items'&&req.method==='GET')return send(200,all());
+  if(url==='/api/trash'&&req.method==='GET')return send(200,trashNotes());
+  const trashMatch=url.match(/^\/api\/trash\/([1-9]\d{0,15})(\/restore)?$/);
+  if(trashMatch&&(req.method==='POST'||req.method==='DELETE')){
+    const id=Number(trashMatch[1]),file=trashPath(id);
+    if(!fs.existsSync(file))fail(404,'回收站中没有此条目');
+    if(req.method==='POST'&&trashMatch[2]){
+      if(fs.existsSync(notePath(id)))fail(409,'已有同编号条目，无法还原');
+      const {body,...meta}=readFile(file);
+      fs.renameSync(file,notePath(id));
+      // A group may have been removed while the note sat in the trash.
+      if(meta.g&&!catalog().includes(meta.g)){meta.g='';meta.rev++;meta.updatedAt=new Date().toISOString();writeNote(meta,body,null)}
+      flushDir(trash);flushDir(notes);flushDir(root);return send(200,{...meta,body})}
+    if(req.method==='DELETE'){fs.unlinkSync(file);flushDir(trash);flushDir(root);return send(200,{ok:true})}
+    fail(404,'未找到资源');
+  }
   const historyMatch=url.match(/^\/api\/items\/([1-9]\d{0,15})\/history(?:\/([1-9]\d{0,15}))?$/);
   if(historyMatch&&req.method==='GET')return send(200,history(historyMatch[1],historyMatch[2]));
   const match=url.match(/^\/api\/items\/([1-9]\d{0,15})$/);
@@ -108,7 +147,7 @@ try{
     const current=read(id);if(current.rev!==rev)return send(409,{current});
     fs.mkdirSync(trash,{recursive:true,mode:0o700});
     if(fs.existsSync(trashPath(id)))fail(409,'回收站已有同编号条目');
-    fs.renameSync(notePath(id),trashPath(id));lastCheckpoint.delete(id);
+    fs.renameSync(notePath(id),trashPath(id));const now=new Date();fs.utimesSync(trashPath(id),now,now);lastCheckpoint.delete(id);
     flushDir(trash);flushDir(notes);flushDir(root);return send(200,{ok:true})}
   if(match&&req.method==='PUT'){
     const id=Number(match[1]);let x;try{x=JSON.parse(await bytes(req,4*1024*1024))}catch(e){if(e.code===413)throw e;fail(400,'JSON 格式错误')}
@@ -122,4 +161,6 @@ try{
   fail(404,'未找到资源');
 }catch(e){send(Number.isInteger(e.code)?e.code:500,{message:Number.isInteger(e.code)?e.message:'服务端文件操作失败'})}
 };
+const purged=purgeTrash();if(purged)console.log(`回收站已清理 ${purged} 条超过 30 天的记录`);
+setInterval(()=>{const n=purgeTrash();if(n)console.log(`回收站已清理 ${n} 条超过 30 天的记录`)},60*60*1000).unref();
 (tls?https.createServer(tls,handle):http.createServer(handle)).listen(Number(process.env.PORT||4173),process.env.HOST||'127.0.0.1',function(){console.log(`Jot: ${tls?'https':'http'}://${this.address().address}:${this.address().port}  Token 文件: ${tokenPath}`)});
