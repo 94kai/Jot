@@ -35,7 +35,8 @@ def main():
         if cmd == 'edit': p.add_argument('--title')
         if cmd in ('edit', 'add-todo', 'add-note'):
             p.add_argument('--body', help='Markdown 正文，- 表示从标准输入读取'); p.add_argument('--group')
-            p.add_argument('--date', type=date_value); p.add_argument('--priority', choices=['', '高', '中', '低'])
+            p.add_argument('--date', type=date_value); p.add_argument('--time', type=time_value)
+            p.add_argument('--priority', choices=['', '高', '中', '低'])
     args = cli.parse_args()
     # Never redirect, and never pass a bearer token on the command line.
     default_url = 'https://10.37.64.126:4173'
@@ -61,7 +62,7 @@ def main():
         return data
 
     def summary(x):
-        return {k:x[k] for k in ('id','rev','t','title','g','date','p','done','next')}
+        return {k:x.get(k,'') for k in ('id','rev','t','title','g','date','time','p','done','next')}
 
     cmd = args.cmd
     if cmd == 'groups': return api('groups')
@@ -84,7 +85,7 @@ def main():
         return {'total':len(rows),'offset':args.offset,'items':rows[args.offset:args.offset+args.limit]}
     if cmd.startswith('add-'):
         x = dict(id=secrets.randbelow(2**52-1)+1,rev=0,t='TODO' if cmd=='add-todo' else '笔记',
-                 title='',g='',date='',p='',body='',done=False,next=False,no=0)
+                 title='',g='',date='',time='',p='',body='',done=False,next=False,no=0)
     else:
         x = next((r for r in api('items') if r['id']==args.id),None)
         if x is None: raise ValueError('找不到这个条目 ID')
@@ -96,9 +97,12 @@ def main():
         x['done'] = cmd=='done'
         if x['done']: x['next']=False
     else:
-        for attr,key in [('title','title'),('body','body'),('priority','p'),('date','date'),('group','g')]:
+        for attr,key in [('title','title'),('body','body'),('priority','p'),('date','date'),('time','time'),('group','g')]:
             v = getattr(args,attr,None)
             if v is not None: x[key] = sys.stdin.read() if key=='body' and v=='-' else v
+        if args.date is not None:
+            x['time'] = (x.get('time') or '09:00') if x['date'] else ''
+        if args.time is not None and not x['date']: raise ValueError('设置提醒时间需要同时设置日期')
         if not x['title'].strip(): raise ValueError('标题不能为空')
         if args.priority and x['t']!='TODO': raise ValueError('优先级只适用于待办')
     if x!=before:
@@ -111,6 +115,12 @@ def date_value(s):
     if s=='': return s
     try: return dt.date.fromisoformat(s).isoformat()
     except ValueError: raise argparse.ArgumentTypeError('日期格式为 YYYY-MM-DD')
+
+
+def time_value(s):
+    if s=='': return s
+    try: return dt.datetime.strptime(s,'%H:%M').strftime('%H:%M')
+    except ValueError: raise argparse.ArgumentTypeError('时间格式为 HH:MM（24 小时制）')
 
 
 if __name__=='__main__':

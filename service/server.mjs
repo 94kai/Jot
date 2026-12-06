@@ -1,4 +1,5 @@
 import {defaultGroups,validGroup} from '../shared/groups.js';
+import {startReminders} from './reminders.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
@@ -151,11 +152,13 @@ try{
     flushDir(trash);flushDir(notes);flushDir(root);return send(200,{ok:true})}
   if(match&&req.method==='PUT'){
     const id=Number(match[1]);let x;try{x=JSON.parse(await bytes(req,4*1024*1024))}catch(e){if(e.code===413)throw e;fail(400,'JSON 格式错误')}
-    if(!x||!Number.isSafeInteger(id)||x.id!==id||!Number.isInteger(x.rev)||!['TODO','笔记'].includes(x.t)||!['','中','高','低'].includes(x.p)||(x.g!==''&&!catalog().includes(x.g))||typeof x.title!=='string'||typeof x.body!=='string'||!['done','next'].every(k=>typeof x[k]==='boolean')||!Number.isFinite(x.no)||typeof x.date!=='string'||!/^$|^\d{4}-\d{2}-\d{2}$/.test(x.date))fail(400,'条目格式错误');
+    if(x&&typeof x.time!=='string')x.time='';
+    if(x&&x.date&&!x.time)x.time='09:00';
+    if(!x||!Number.isSafeInteger(id)||x.id!==id||!Number.isInteger(x.rev)||!['TODO','笔记'].includes(x.t)||!['','中','高','低'].includes(x.p)||(x.g!==''&&!catalog().includes(x.g))||typeof x.title!=='string'||typeof x.body!=='string'||!['done','next'].every(k=>typeof x[k]==='boolean')||!Number.isFinite(x.no)||typeof x.date!=='string'||!/^$|^\d{4}-\d{2}-\d{2}$/.test(x.date)||!/^$|^([01]\d|2[0-3]):[0-5]\d$/.test(x.time))fail(400,'条目格式错误');
     const prev=fs.existsSync(notePath(id))?read(id):null;
     if((prev?.rev??0)!==x.rev||(!prev&&fs.existsSync(trashPath(id))))return send(409,{current:prev});
     if(x.next&&(x.done||x.t!=='TODO'||all().filter(y=>y.next&&y.id!==id).length>=3))fail(422,'接下来最多三条未完成待办');
-    const meta=Object.fromEntries(['id','t','title','g','p','date','done','next','no'].map(k=>[k,x[k]]));const now=new Date().toISOString();meta.createdAt=prev?.createdAt||(Number.isFinite(Date.parse(x.createdAt))?new Date(x.createdAt).toISOString():now);meta.updatedAt=Number.isFinite(Date.parse(x.updatedAt))?new Date(x.updatedAt).toISOString():now;meta.rev=x.rev+1;
+    const meta=Object.fromEntries(['id','t','title','g','p','date','time','done','next','no'].map(k=>[k,x[k]]));const now=new Date().toISOString();meta.createdAt=prev?.createdAt||(Number.isFinite(Date.parse(x.createdAt))?new Date(x.createdAt).toISOString():now);meta.updatedAt=Number.isFinite(Date.parse(x.updatedAt))?new Date(x.updatedAt).toISOString():now;meta.rev=x.rev+1;
     writeNote(meta,x.body,prev);return send(200,{rev:meta.rev})}
   const file=url.match(/^\/api\/assets\/([a-f0-9-]{36}\.([a-z]+))$/);if(file&&Object.hasOwn(mime,file[2])){const dest=path.join(assets,file[1]);if(req.method==='GET'&&fs.existsSync(dest))return send(200,fs.readFileSync(dest),mime[file[2]]);if(req.method==='PUT'){const b=await bytes(req,20*1024*1024);if(!fs.existsSync(dest))atomic(dest,b);else if(!fs.readFileSync(dest).equals(b))fail(409,'附件名称冲突');return send(200,{ok:true})}}
   fail(404,'未找到资源');
@@ -164,3 +167,4 @@ try{
 const purged=purgeTrash();if(purged)console.log(`回收站已清理 ${purged} 条超过 30 天的记录`);
 setInterval(()=>{const n=purgeTrash();if(n)console.log(`回收站已清理 ${n} 条超过 30 天的记录`)},60*60*1000).unref();
 (tls?https.createServer(tls,handle):http.createServer(handle)).listen(Number(process.env.PORT||4173),process.env.HOST||'127.0.0.1',function(){console.log(`Jot: ${tls?'https':'http'}://${this.address().address}:${this.address().port}  Token 文件: ${tokenPath}`)});
+startReminders({root,readAll:all});

@@ -2,7 +2,7 @@ import {login} from './login.js';
 import {pushImages} from './storage.js';
 const key='jot.server.workspace.v1';
 export const newID=()=>crypto.getRandomValues(new Uint32Array(1))[0]*1048576+Math.floor(Math.random()*1048575)+1;
-const signature=x=>JSON.stringify([x.t,x.title,x.body,x.g,x.p,x.date,x.done,x.next,x.no,x.createdAt,x.updatedAt]);
+const signature=x=>JSON.stringify([x.t,x.title,x.body,x.g,x.p,x.date,x.time,x.done,x.next,x.no,x.createdAt,x.updatedAt]);
 export async function connect(items,render,groups){
   const badge=document.querySelector('.sidefoot'),status=document.createElement('button');
   status.className='sync-state';status.type='button';status.setAttribute('aria-live','polite');badge.replaceChildren();

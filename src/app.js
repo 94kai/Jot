@@ -8,9 +8,9 @@ import {openHistory} from './history.js';
 
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const groups=[...defaultGroups],pr=['高','中','低'],items=[];let id=0;
-function add(o){const now=new Date().toISOString();items.push(Object.assign({id:served?newID():++id,t:'TODO',title:'',g:'',p:'',body:'',date:'',done:false,next:false,no:0,createdAt:now,updatedAt:now},o));return items.at(-1)}
+function add(o){const now=new Date().toISOString();items.push(Object.assign({id:served?newID():++id,t:'TODO',title:'',g:'',p:'',body:'',date:'',time:'',done:false,next:false,no:0,createdAt:now,updatedAt:now},o));return items.at(-1)}
 const hero=add({t:'笔记',title:'周末逛书店',g:groups[0],body:'周六留半天给书店。不赶场，先去街角翻翻新到的摄影集。\n\n![书展海报](paper-walk.png)\n\n## 行程草案\n| 时间 | 地点 | 想看 |\n| --- | --- | --- |\n| 10:00 | 街角书店 | 摄影集 |\n| 14:00 | 独立书展 | 手工装帧 |'});
-add({t:'TODO',title:'确认书展开放时间',g:groups[0],p:'高',date:'2026-12-05',body:'出发前看一下周末场次，再把地址发给朋友。',next:true,no:1});
+add({t:'TODO',title:'确认书展开放时间',g:groups[0],p:'高',date:'2026-12-05',time:'09:00',body:'出发前看一下周末场次，再把地址发给朋友。',next:true,no:1});
 add({t:'笔记',title:'十二月的阅读清单',g:groups[0],body:'把最近想读的散文和摄影书放在一起。'});
 add({t:'TODO',title:'整理本周的评审结论',g:'工作',p:'中',body:'把已确认的改动补到设计说明。',next:true,no:2});
 add({t:'笔记',title:'小记的交互约定',g:'工作',body:'任务和笔记共用同一份 Markdown 正文。'});
@@ -21,6 +21,8 @@ if(!served)try{const saved=JSON.parse(localStorage.getItem('jot.writer.v1'));if(
 if(!served)try{const g=JSON.parse(localStorage.getItem('jot.preview.groups'));if(Array.isArray(g)&&g.every(validGroup))groups.splice(0,groups.length,...g)}catch{}
 let view='所有',filter='全部',query='',sel=hero.id,kind='TODO',editing=false,fold=new Set();
 let trash=[],trashSel=0,trashState='idle',trashLoading=false,trashBusy=false;
+const linkedParam=Number(new URLSearchParams(location.search).get('item'));
+let linkedPending=Number.isSafeInteger(linkedParam)&&linkedParam>0?linkedParam:0;
 const nextCount=()=>items.filter(x=>x.next&&!x.done).length;
 const activePriority=x=>x.t==='TODO'?x.p:'';
 const isInbox=x=>!x.g&&!activePriority(x)&&!x.date&&!x.next&&!x.done;
@@ -43,7 +45,7 @@ const star=active=>icon('<path d="m12 3 2.8 5.7 6.3.9-4.55 4.45 1.08 6.28L12 17.
 const typeIcon=todo=>`<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">${todo?'<rect x="2" y="2" width="16" height="16" rx="3.5"/>':'<rect x="3" y="2" width="14" height="16" rx="2"/><path d="M6 7h8M6 10h8M6 13h5"/>'}</svg>`;
 function localDay(){const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
 function dateText(value){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(value);if(!m)return value==='12月4日'?dateText('2026-12-04'):value||'';const today=localDay();return (value===today?'今天，':'')+(m[1]===today.slice(0,4)?'':m[1]+'年')+Number(m[2])+'月'+Number(m[3])+'日'}
-function rowDate(x){if(!x.date)return '';const today=localDay(),overdue=x.date<today;return `<span class="row-date ${overdue?'is-overdue':x.date===today?'is-today':''}" title="${overdue?'已过计划日期':'计划日期'}">${esc(dateText(x.date))}</span>`}
+function rowDate(x){if(!x.date)return '';const today=localDay(),overdue=x.date<today,time=x.time||'09:00';return `<span class="row-date ${overdue?'is-overdue':x.date===today?'is-today':''}" title="${overdue?'已过计划时间':'计划时间'}">${esc(dateText(x.date))} ${esc(time)}</span>`}
 function timeLabel(stamp,legacy){
   if(stamp&&Number.isFinite(Date.parse(stamp)))return new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(stamp));
   return legacy?legacy+'（仅记录日期）':'未记录';
@@ -62,7 +64,7 @@ function expiryLabel(iso){
   const days=Math.ceil((at-Date.now())/86400000);
   return days<=0?'即将清除':`${days} 天后清除`;
 }
-function showInfo(x){const dlg=document.createElement('dialog');dlg.className='item-info';dlg.setAttribute('aria-label','条目详情');dlg.innerHTML=`<h3>详情</h3><dl><dt>创建时间</dt><dd>${esc(timeLabel(x.createdAt))}</dd><dt>最后编辑时间</dt><dd>${esc(timeLabel(x.updatedAt,x.updated))}</dd></dl><button autofocus>关闭</button>`;document.body.append(dlg);dlg.querySelector('button').onclick=()=>dlg.close();dlg.onclose=()=>dlg.remove();dlg.showModal()}
+function showInfo(x){const dlg=document.createElement('dialog');dlg.className='item-info';dlg.setAttribute('aria-label','条目详情');dlg.innerHTML=`<h3>详情</h3><dl><dt>计划时间</dt><dd>${x.date?esc(dateText(x.date)+' '+(x.time||'09:00')):'未设置'}</dd><dt>创建时间</dt><dd>${esc(timeLabel(x.createdAt))}</dd><dt>最后编辑时间</dt><dd>${esc(timeLabel(x.updatedAt,x.updated))}</dd></dl><button autofocus>关闭</button>`;document.body.append(dlg);dlg.querySelector('button').onclick=()=>dlg.close();dlg.onclose=()=>dlg.remove();dlg.showModal()}
 function row(x){let lead=x.t==='TODO'?`<input aria-label="切换任务完成状态" type="checkbox" data-check="${x.id}" ${x.done?'checked':''}>`:`<span class="noteicon">${typeIcon(false)}</span>`;if(view==='接下来'&&!query)lead=`<span class="rank">${x.no}</span>`+lead;const meta=[
   activePriority(x)?`<span class="row-marker" role="img" aria-label="${esc(x.p)}优先级" title="${esc(x.p)}优先级">${flag(x.p)}</span>`:'',
   x.t==='TODO'&&x.next&&!x.done?`<span class="row-marker row-next" role="img" aria-label="接下来" title="接下来">${star(true)}</span>`:'',
@@ -135,6 +137,7 @@ async function trashDetail(n){
   try{const w=await mountEditor(host,t.body,pic,()=>{},toast,{readOnly:true});if(n!==epoch){w.destroy();return}writer=w}catch(err){console.error(err);if(n===epoch)host.textContent='正文未能显示：'+err.message}
 }
 function render(){
+  openLinked();
   if(![...groups,'所有','已完成','收集箱','接下来','回收站',...pr.map(p=>p+'优先级')].includes(view))view='所有';
   persist();
   const trashView=view==='回收站';let a=[];
@@ -155,16 +158,30 @@ function render(){
   detail();
 }
 
+function openLinked(){
+  if(!linkedPending)return;
+  const x=items.find(y=>y.id===linkedPending);
+  if(!x)return;
+  linkedPending=0;
+  view='所有';filter='全部';query='';$('#q').value='';
+  if(x.t==='TODO'&&x.done)completedToggle.dataset.on='1';
+  fold.delete(x.g||'未分组');
+  sel=x.id;editing=false;page('detail');awaitingForeground=false;
+  try{history.replaceState(null,'',location.pathname)}catch{}
+}
+
 function touch(x){x.updatedAt=new Date().toISOString()}
 let writer=null,epoch=0;let markServer,refreshGroups;function persist(){if(served){markServer?.();return}try{localStorage.setItem('jot.writer.v1',JSON.stringify(items))}catch{toast('本机存储不可用，请复制 Markdown 保留更改')}}
 async function detail(){const n=++epoch;writer?.destroy();writer=null;if(view==='回收站')return trashDetail(n);let x=chosen(),back=`<button type="button" class="mobile detail-back" data-page="list" aria-label="返回条目列表" title="返回条目列表">${icon('<path d="m14.5 5-7 7 7 7" stroke-linecap="round"/>')}</button>`;if(!x){$('.detail').innerHTML=back+'<p class="blank">选择或添加一个条目</p>';return}
 let opts=(list,v,none)=>['',...list].map(s=>`<option value="${esc(s)}" ${s===v?'selected':''}>${esc(s||none)}</option>`).join('');
 const check=x.t==='TODO'?`<input type="checkbox" aria-label="完成任务" data-check="${x.id}" ${x.done?'checked':''}><span class="task-divider" aria-hidden="true"></span>`:'';
 const nextBtn=x.t==='TODO'&&!x.done?`<button class="iconbtn next-icon" data-next aria-pressed="${x.next}" aria-label="接下来" title="${x.next?'移出接下来':'加入接下来'}">${star(x.next)}</button>`:'';
-const isToday=x.date===localDay(),dateLabel=dateText(x.date)||'设置日期';
+const isToday=x.date===localDay(),dateLabel=dateText(x.date)||'设置日期',timeValue=x.time||'09:00';
 const calendar=icon('<rect x="3" y="4" width="18" height="17" rx="4"/><path d="M3 9h18M7 13h2m2 0h2m2 0h2"/>');
+const clock=icon('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2" stroke-linecap="round"/>');
+const timeControl=x.date?`<label class="date-control time-control" title="到点会推送到手机">${clock}${esc(timeValue)}<input id="time" type="time" step="60" aria-label="设置提醒时间" value="${esc(timeValue)}"></label>`:'';
 const priorityMenu=x.t==='TODO'?`<details><summary class="iconbtn" aria-label="${x.p||'无'}优先级，选择优先级" title="${x.p||'无'}优先级">${flag(x.p)}</summary><div class="action-menu">${[...pr,''].map(p=>`<button data-priority="${p}" aria-pressed="${p===x.p}">${flag(p)}${p||'无'}优先级${p===x.p?' ✓':''}</button>`).join('')}</div></details>`:'';
-$('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${back}<div class="meta"><span class="crumb">${check}<label class="group-picker"><span aria-hidden="true">${esc(x.g||'未分组')}</span><select id="grp" aria-label="所属分组" title="更改分组">${opts(groups,x.g,'未分组')}</select></label></span><label class="date-control ${isToday?'is-today':''}">${calendar}${dateLabel}<input id="date" type="date" aria-label="设置日期" value="${esc(x.date)}"></label></div><div class="detail-actions">${priorityMenu}${nextBtn}<details><summary class="iconbtn" aria-label="更多条目操作" title="更多操作">${icon('<circle cx="12" cy="12" r="9"/><g fill="currentColor" stroke="none"><circle cx="8" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="16" cy="12" r="1.2"/></g>')}</summary><div class="action-menu"><button data-info>详情</button><button data-history>历史版本</button><button data-source>显示 Markdown</button><button data-convert>转为${x.t==='TODO'?'笔记':'待办'}</button><button data-delete-item>删除${x.t==='TODO'?'待办':'笔记'}…</button></div></details></div></header>
+$('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${back}<div class="meta"><span class="crumb">${check}<label class="group-picker"><span aria-hidden="true">${esc(x.g||'未分组')}</span><select id="grp" aria-label="所属分组" title="更改分组">${opts(groups,x.g,'未分组')}</select></label></span><label class="date-control ${isToday?'is-today':''}">${calendar}${dateLabel}<input id="date" type="date" aria-label="设置日期" value="${esc(x.date)}"></label>${timeControl}</div><div class="detail-actions">${priorityMenu}${nextBtn}<details><summary class="iconbtn" aria-label="更多条目操作" title="更多操作">${icon('<circle cx="12" cy="12" r="9"/><g fill="currentColor" stroke="none"><circle cx="8" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="16" cy="12" r="1.2"/></g>')}</summary><div class="action-menu"><button data-info>详情</button><button data-history>历史版本</button><button data-source>显示 Markdown</button><button data-convert>转为${x.t==='TODO'?'笔记':'待办'}</button><button data-delete-item>删除${x.t==='TODO'?'待办':'笔记'}…</button></div></details></div></header>
 <article><h1 class="${x.t==='TODO'?'task-title':''}"><input class="titlefield" aria-label="标题" value="${esc(x.title)}"></h1>
 
 <div class="writing-area"><div class="tools" aria-label="编辑工具"><button data-action="table">▦ 表格</button><button data-action="image">▧ 图片</button><button data-action="row" hidden>＋ 行</button><button data-action="col" hidden>＋ 列</button><button data-action="delrow" hidden>删行</button><button data-action="delcol" hidden>删列</button></div><input id="file" type="file" accept="image/*" hidden><div id="writer"></div></div></article>`;const host=$('#writer');try{const w=await mountEditor(host,x.body,pic,body=>{if(n===epoch&&body!==x.body){x.body=body;touch(x);persist();const brief=document.querySelector(`[data-item="${x.id}"] span`);if(brief)brief.textContent=body.split('\n')[0]||'暂无正文'}},toast);if(n!==epoch){w.destroy();return}writer=w;$('#file').onchange=e=>{if(e.target.files[0])w.image(e.target.files[0]);e.target.value=''}}catch(err){console.error(err);if(n===epoch)host.textContent='编辑器未能启动：'+err.message}}
@@ -198,7 +215,7 @@ if(d.action){if(d.action==='image')$('#file').click();else writer?.act(d.action)
 if(d.next!==undefined){let x=chosen();if(!x.next&&nextCount()>=3){toast('「接下来」最多放 3 件，先移出一件');return}touch(x);x.next=!x.next;if(x.next)x.no=Math.max(0,...items.filter(y=>y.next&&y!==x).map(y=>y.no))+1;render();return}
 if(d.move!==undefined){let list=visible(),i=list.findIndex(z=>z.id===+d.move),j=i+Number(b.getAttribute("d"));if(j<0||j>=list.length)return;touch(list[i]);touch(list[j]);[list[i].no,list[j].no]=[list[j].no,list[i].no];render();return}
 if(d.view||d.filter||d.item||d.fold){if(d.view){view=d.view;query='';$('#q').value='';editing=false;if(view==='回收站'&&trashState==='ready'){trashState='loading';void loadTrash()}page('list')}if(d.filter){filter=d.filter;editing=false}if(d.item){sel=+d.item;editing=false;page('detail')}if(d.fold)fold.has(d.fold)?fold.delete(d.fold):fold.add(d.fold);render()}});
-document.addEventListener('change',e=>{let el=e.target;if(el.matches('.titlefield')){let x=chosen();const title=el.value.trim()||'无标题';if(title!==x.title)touch(x);x.title=title;el.value=x.title;persist();const b=document.querySelector(`[data-item="${x.id}"] b`);if(b)b.textContent=x.title;return}if(el.dataset.check){let t=items.find(x=>x.id===+el.dataset.check);touch(t);t.done=el.checked;if(t.done)t.next=false;render()}else if(['type','grp','prio','date'].includes(el.id)){touch(chosen());chosen()[{type:'t',grp:'g',prio:'p',date:'date'}[el.id]]=el.value;if(chosen().t!=="TODO"){chosen().next=false;chosen().done=false}render()}});
+document.addEventListener('change',e=>{let el=e.target;if(el.matches('.titlefield')){let x=chosen();const title=el.value.trim()||'无标题';if(title!==x.title)touch(x);x.title=title;el.value=x.title;persist();const b=document.querySelector(`[data-item="${x.id}"] b`);if(b)b.textContent=x.title;return}if(el.dataset.check){let t=items.find(x=>x.id===+el.dataset.check);touch(t);t.done=el.checked;if(t.done)t.next=false;render()}else if(el.id==='date'){const x=chosen();touch(x);x.date=el.value;x.time=x.date?(x.time||'09:00'):'';if(x.t!=="TODO"){x.next=false;x.done=false}else if(x.done&&x.date)toast('待办已完成，不会发送提醒');render()}else if(el.id==='time'){const x=chosen();touch(x);x.time=el.value||'09:00';if(x.t==='TODO'&&x.done)toast('待办已完成，不会发送提醒');render()}else if(['type','grp','prio'].includes(el.id)){const x=chosen();touch(x);x[{type:'t',grp:'g',prio:'p'}[el.id]]=el.value;if(x.t!=="TODO"){x.next=false;x.done=false}render()}});
 $('#q').oninput=e=>{query=e.target.value.trim();editing=false;if(query&&view==='回收站')view='所有';render()};$('#q').onkeydown=e=>{if(e.key==='Enter')page('list')};
 function quickTodo(){kind='TODO';if(view==='回收站'){view='所有';query='';$('#q').value='';render()}page('list');updateComposer();$('#newtitle').focus()}
 // Window activation and tab visibility can both fire for the same return.
