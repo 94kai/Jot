@@ -1,6 +1,7 @@
 import {defaultGroups,validGroup} from '../shared/groups.js';
 import {groupDialog} from './groups.js';
 import {served} from './storage.js';
+import {deviceHeaders,setupDeviceSettings} from './device.js';
 import {connect,newID} from './sync.js';
 import {mountEditor} from './writer.js';
 import {editMarkdown} from './source-dialog.js';
@@ -76,9 +77,11 @@ function updateComposer(){
   const todo=kind==='TODO',b=$('#kind'),input=$('#newtitle');
   b.innerHTML=typeIcon(todo);
   b.title=b.ariaLabel=todo?'当前为待办，点击切换为笔记':'当前为笔记，点击切换为待办';
-  input.placeholder=todo?`添加待办…　${todoShortcut}`:'添加笔记…';$('.compose .send').hidden=!input.value.trim();
+  const locked=!canEdit()&&!input.value.length;
+  input.readOnly=locked;b.disabled=locked;$('.compose .send').disabled=locked;
+  input.placeholder=locked?'同步后可添加…':todo?`添加待办…　${todoShortcut}`:'添加笔记…';$('.compose .send').hidden=!input.value.trim();
 }
-$('#newtitle').addEventListener('input',()=>{$('.compose .send').hidden=!$('#newtitle').value.trim()});
+$('#newtitle').addEventListener('input',updateComposer);
 function trashNav(){return `<button class="nav ${view==='回收站'&&!query?'active':''}" data-view="回收站"><span class="ic">${icons.trash}</span><span class="nav-label">回收站</span><span class="num" data-trash-count>${trashState==='ready'?trash.length:''}</span></button>`}
 function updateTrashBadge(){const n=document.querySelector('[data-trash-count]');if(n)n.textContent=trashState==='ready'?trash.length:''}
 function trashRows(){
@@ -92,25 +95,21 @@ async function loadTrash(){
   try{const r=await fetch('/api/trash',{cache:'no-store'});if(r.ok){trash=await r.json();trashState='ready'}else{trashState='error';if(r.status===401)toast('请重新连接 Jot')}}catch{trashState='error'}
   trashLoading=false;
   if(!trash.some(t=>t.id===trashSel))trashSel=trash[0]?.id;
-  render();
-}
-async function prefetchTrash(){
-  if(trashState!=='idle'||trashLoading)return;
-  try{const r=await fetch('/api/trash',{cache:'no-store'});if(!r.ok)return;trash=await r.json();trashState='ready';updateTrashBadge()}catch{}
+  if(view==='回收站')render();else updateTrashBadge();
 }
 async function restoreTrash(id){
   if(trashBusy)return;trashBusy=true;
   try{
-    const r=await fetch('/api/trash/'+id+'/restore',{method:'POST'});
+    const r=await fetch('/api/trash/'+id+'/restore',{method:'POST',headers:deviceHeaders()});
     if(r.status===401){toast('请重新连接后再还原');return}
     if(r.status===409)throw Error('已有同编号条目，无法还原');
     if(!r.ok&&r.status!==404)throw Error('还原失败，请重试');
     const note=r.status===404?null:await r.json();
     trash=trash.filter(t=>t.id!==id);
     if(!trash.some(t=>t.id===trashSel))trashSel=trash[0]?.id;
-    if(note)adopt?.(note);
+    if(note)await api.adopt(note);
     toast(r.status===404?'条目已不存在':'已还原');
-    render();
+    if(view==='回收站')render();else updateTrashBadge();
   }catch(e){toast(e.message||'还原失败，请重试')}finally{trashBusy=false}
 }
 async function purgeTrashItem(id){
@@ -118,13 +117,13 @@ async function purgeTrashItem(id){
   if(!confirm(`彻底删除「${item.title||'无标题'}」？\n此操作不可恢复。`))return;
   if(trashBusy)return;trashBusy=true;
   try{
-    const r=await fetch('/api/trash/'+id,{method:'DELETE'});
+    const r=await fetch('/api/trash/'+id,{method:'DELETE',headers:deviceHeaders()});
     if(r.status===401){toast('请重新连接后再删除');return}
     if(!r.ok&&r.status!==404)throw Error('彻底删除失败，请重试');
     trash=trash.filter(t=>t.id!==id);
     if(!trash.some(t=>t.id===trashSel))trashSel=trash[0]?.id;
     toast(r.status===404?'条目已不存在':'已彻底删除');
-    render();
+    if(view==='回收站')render();else updateTrashBadge();
   }catch(e){toast(e.message||'彻底删除失败，请重试')}finally{trashBusy=false}
 }
 async function trashDetail(n){
@@ -136,10 +135,10 @@ async function trashDetail(n){
   const host=$('#trash-writer');
   try{const w=await mountEditor(host,t.body,pic,()=>{},toast,{readOnly:true});if(n!==epoch){w.destroy();return}writer=w}catch(err){console.error(err);if(n===epoch)host.textContent='正文未能显示：'+err.message}
 }
-function render(){
+function render(changedIds){
+  if(!changedIds&&shown){writer?.flush();commitTitle()}
   openLinked();
   if(![...groups,'所有','已完成','收集箱','接下来','回收站',...pr.map(p=>p+'优先级')].includes(view))view='所有';
-  persist();
   const trashView=view==='回收站';let a=[];
   if(trashView){
     if(trashState==='idle'){trashState='loading';void loadTrash()}
@@ -150,12 +149,16 @@ function render(){
   $('.segments').innerHTML=trashView?'<span class="trash-caption">保留 30 天，到期自动彻底删除</span>':['全部','TODO','笔记'].map(v=>`<button aria-pressed="${filter===v}" data-filter="${v}" class="${filter===v?'sel':''}">${v==='TODO'?'待办':v}</button>`).join('');
   completedToggle.setAttribute('aria-pressed',String(completedShown()));completedToggle.hidden=trashView||view==='已完成';
   $('.compose').hidden=trashView;
-  updateComposer();
   if(trashView)$('.rows').innerHTML=trashRows();
   else if(!a.length)$('.rows').innerHTML='<div class="blank">没有符合条件的条目</div>';
   else if(view==='所有'&&!query)$('.rows').innerHTML=[...groups,'未分组'].map(g=>{let r=a.filter(x=>(x.g||'未分组')===g);if(!r.length)return'';return `<button class="group" data-fold="${esc(g)}"><span class="chev">${fold.has(g)?'▶':'▼'}</span>${esc(g)}<span class="gline"></span><small>${r.length}</small></button>`+(fold.has(g)?'':r.map(row).join(''))}).join('');
   else $('.rows').innerHTML=a.map(row).join('');
-  detail();
+  if(!changedIds||trashView||!shown||shown!==chosen()||changedIds.has(shown.id))void detail();
+  else if($('#grp')){
+    // A group-only change should update the picker, not replace a live editor.
+    const picker=$('#grp');picker.replaceChildren(...['',...groups].map(g=>new Option(g||'未分组',g,false,g===shown.g)));
+  }
+  applyAccess();
 }
 
 function openLinked(){
@@ -170,9 +173,49 @@ function openLinked(){
   try{history.replaceState(null,'',location.pathname)}catch{}
 }
 
-function touch(x){x.updatedAt=new Date().toISOString()}
-let writer=null,epoch=0;let markServer,refreshGroups;function persist(){if(served){markServer?.();return}try{localStorage.setItem('jot.writer.v1',JSON.stringify(items))}catch{toast('本机存储不可用，请复制 Markdown 保留更改')}}
-async function detail(){const n=++epoch;writer?.destroy();writer=null;if(view==='回收站')return trashDetail(n);let x=chosen(),back=`<button type="button" class="mobile detail-back" data-page="list" aria-label="返回条目列表" title="返回条目列表">${icon('<path d="m14.5 5-7 7 7 7" stroke-linecap="round"/>')}</button>`;if(!x){$('.detail').innerHTML=back+'<p class="blank">选择或添加一个条目</p>';return}
+let api,writer=null,epoch=0,shown=null,writing='',composition=null;
+const canEdit=()=>!served||Boolean(api?.canEdit?.());
+const canWrite=field=>canEdit()||writing===field;
+const lockedHint='暂为只读，请先连接并完成同步';
+function persist(records,mode='now'){
+  if(served){api.mark(records,mode);return}
+  try{localStorage.setItem('jot.writer.v1',JSON.stringify(items))}catch{toast('本机存储不可用，请复制 Markdown 保留更改')}
+}
+function changed(records,mode='now'){
+  const now=new Date().toISOString();for(const x of Array.isArray(records)?records:[records])x.updatedAt=now;
+  persist(records,mode);
+}
+const writeControls='[data-check],[data-groups],[data-move],[data-priority],[data-next],[data-convert],[data-delete-item],[data-trash-restore],[data-trash-purge],#date,#time,#grp,#prio,#type';
+function applyAccess(){
+  const locked=!canEdit();for(const el of document.querySelectorAll(writeControls+',.manage-groups input,.manage-groups button:not(.close)'))el.disabled=locked;
+  const title=$('.titlefield');if(title)title.readOnly=!canWrite('title');
+  for(const el of document.querySelectorAll('[data-action],#file,#writer .pictools select'))el.disabled=!canWrite('body');
+  writer?.refreshAccess();updateComposer();
+  document.querySelector('.source-dialog')?.dispatchEvent(new Event('accesschange'));
+}
+function commitTitle(){
+  const el=$('.titlefield'),x=shown;if(!x||!el||el.value===x.title||!canWrite('title'))return;
+  const title=el.value.trim()||'无标题';el.value=title;if(x.title===title)return;
+  x.title=title;changed(x);const rowTitle=document.querySelector(`[data-item="${x.id}"] b`);if(rowTitle)rowTitle.textContent=title;
+}
+function editingField(el){return el?.closest?.('#writer,.writing-area .tools,.format-bubble')?'body':el?.matches?.('.titlefield')?'title':''}
+document.addEventListener('beforeinput',e=>{const field=editingField(e.target);if(field&&canWrite(field))writing=field},true);
+document.addEventListener('focusin',e=>{
+  if(writing&&editingField(e.target)!==writing){if(writing==='title')commitTitle();writing='';if(!canEdit())applyAccess()}
+});
+// A remote update must not detach an editor with uncommitted IME text.
+document.addEventListener('compositionstart',e=>{
+  const field=editingField(e.target);if(!field||!canWrite(field))return;writing=field;
+  endComposition();let finish;const done=new Promise(r=>{finish=r});composition={done,finish};
+},true);
+function endComposition(){const c=composition;if(c)setTimeout(()=>{if(composition===c)composition=null;c.finish()},0)}
+document.addEventListener('compositionend',e=>{if(editingField(e.target))endComposition()},true);
+async function settleInput(ids){
+  if(!shown||!ids.has(shown.id))return;
+  while(composition)await composition.done;
+  if(shown&&ids.has(shown.id)){writer?.flush();commitTitle()}
+}
+async function detail(){const n=++epoch;endComposition();writing='';shown=view==='回收站'?null:chosen();writer?.destroy();writer=null;if(view==='回收站')return trashDetail(n);let x=shown,back=`<button type="button" class="mobile detail-back" data-page="list" aria-label="返回条目列表" title="返回条目列表">${icon('<path d="m14.5 5-7 7 7 7" stroke-linecap="round"/>')}</button>`;if(!x){$('.detail').innerHTML=back+'<p class="blank">选择或添加一个条目</p>';return}
 let opts=(list,v,none)=>['',...list].map(s=>`<option value="${esc(s)}" ${s===v?'selected':''}>${esc(s||none)}</option>`).join('');
 const check=x.t==='TODO'?`<input type="checkbox" aria-label="完成任务" data-check="${x.id}" ${x.done?'checked':''}><span class="task-divider" aria-hidden="true"></span>`:'';
 const nextBtn=x.t==='TODO'&&!x.done?`<button class="iconbtn next-icon" data-next aria-pressed="${x.next}" aria-label="接下来" title="${x.next?'移出接下来':'加入接下来'}">${star(x.next)}</button>`:'';
@@ -184,61 +227,75 @@ const priorityMenu=x.t==='TODO'?`<details><summary class="iconbtn" aria-label="$
 $('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${back}<div class="meta"><span class="crumb">${check}<label class="group-picker"><span aria-hidden="true">${esc(x.g||'未分组')}</span><select id="grp" aria-label="所属分组" title="更改分组">${opts(groups,x.g,'未分组')}</select></label></span><label class="date-control ${isToday?'is-today':''}">${calendar}${dateLabel}<input id="date" type="date" aria-label="设置日期" value="${esc(x.date)}"></label>${timeControl}</div><div class="detail-actions">${priorityMenu}${nextBtn}<details><summary class="iconbtn" aria-label="更多条目操作" title="更多操作">${icon('<circle cx="12" cy="12" r="9"/><g fill="currentColor" stroke="none"><circle cx="8" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="16" cy="12" r="1.2"/></g>')}</summary><div class="action-menu"><button data-info>详情</button><button data-history>历史版本</button><button data-source>显示 Markdown</button><button data-convert>转为${x.t==='TODO'?'笔记':'待办'}</button><button data-delete-item>删除${x.t==='TODO'?'待办':'笔记'}…</button></div></details></div></header>
 <article><h1 class="${x.t==='TODO'?'task-title':''}"><input class="titlefield" aria-label="标题" value="${esc(x.title)}"></h1>
 
-<div class="writing-area"><div class="tools" aria-label="编辑工具"><button data-action="table">▦ 表格</button><button data-action="image">▧ 图片</button><button data-action="row" hidden>＋ 行</button><button data-action="col" hidden>＋ 列</button><button data-action="delrow" hidden>删行</button><button data-action="delcol" hidden>删列</button></div><input id="file" type="file" accept="image/*" hidden><div id="writer"></div></div></article>`;const host=$('#writer');try{const w=await mountEditor(host,x.body,pic,body=>{if(n===epoch&&body!==x.body){x.body=body;touch(x);persist();const brief=document.querySelector(`[data-item="${x.id}"] span`);if(brief)brief.textContent=body.split('\n')[0]||'暂无正文'}},toast);if(n!==epoch){w.destroy();return}writer=w;$('#file').onchange=e=>{if(e.target.files[0])w.image(e.target.files[0]);e.target.value=''}}catch(err){console.error(err);if(n===epoch)host.textContent='编辑器未能启动：'+err.message}}
+<div class="writing-area"><div class="tools" aria-label="编辑工具"><button data-action="table">▦ 表格</button><button data-action="image">▧ 图片</button><button data-action="row" hidden>＋ 行</button><button data-action="col" hidden>＋ 列</button><button data-action="delrow" hidden>删行</button><button data-action="delcol" hidden>删列</button></div><input id="file" type="file" accept="image/*" hidden><div id="writer"></div></div></article>`;const host=$('#writer');try{const w=await mountEditor(host,x.body,pic,body=>{
+  if(n!==epoch||body===x.body)return;writing='body';x.body=body;changed(x,'body');
+  const brief=document.querySelector(`[data-item="${x.id}"] span`);if(brief)brief.textContent=body.split('\n')[0]||'暂无正文';
+},toast,{canWrite:()=>n===epoch&&canWrite('body')});if(n!==epoch){w.destroy();return}writer=w;writer.refreshAccess();$('#file').onchange=e=>{if(e.target.files[0]&&canWrite('body'))w.image(e.target.files[0]);e.target.value=''}}catch(err){console.error(err);if(n===epoch)host.textContent='编辑器未能启动：'+err.message}}
 document.addEventListener('click',async e=>{const menu=e.target.closest('details');document.querySelectorAll('.detail-actions details[open]').forEach(m=>{if(m!==menu)m.open=false});let b=e.target.closest('button');if(!b)return;const d=b.dataset;if(menu)menu.open=false;
+if(b.matches(writeControls)&&!canEdit()){toast(lockedHint);return}
 if('trashItem' in d){trashSel=+d.trashItem;page('detail');render();return}
 if('trashRestore' in d){void restoreTrash(+d.trashRestore);return}
 if('trashPurge' in d){void purgeTrashItem(+d.trashPurge);return}
 if('trashReload' in d){trashState='loading';render();void loadTrash();return}
 if('groups' in d){groupDialog(groups,async(op,name)=>{
+  if(!canEdit())throw Error(lockedHint);
   if(!validGroup(name))throw Error('请输入 1–32 个字符的名称，且不能与系统入口重名');
   if(op==='add'&&groups.includes(name))throw Error('分组已存在');
-  if(served){let r;try{r=await fetch('/api/groups',{method:'POST',body:JSON.stringify({op,name})})}catch{throw Error('分组管理需要联网，笔记仍可离线编辑')}
-    if(!r.ok)throw Error((await r.json()).message);groups.splice(0,groups.length,...await r.json())
+  if(served){let r;try{r=await fetch('/api/groups',{method:'POST',headers:deviceHeaders(),body:JSON.stringify({op,name})})}catch{throw Error('分组管理需要联网')}
+    if(!r.ok)throw Error((await r.json()).message);await api.refreshGroups();
   }else{if(op==='add')groups.push(name);else groups.splice(groups.indexOf(name),1);localStorage.setItem('jot.preview.groups',JSON.stringify(groups))}
-  if(op==='delete'){if(!served){for(const x of items)if(x.g===name){x.g='';touch(x)}}fold.delete(name)}
-  if(served)await refreshGroups?.();
-  render()
+  if(op==='delete'){if(!served){const affected=items.filter(x=>x.g===name);for(const x of affected)x.g='';if(affected.length)changed(affected)}fold.delete(name)}
+  if(!served)render()
 });return}
 if('info' in d){showInfo(chosen());return}
 if('deleteItem' in d){const x=chosen();if(!x)return;const label=x.t==='TODO'?'待办':'笔记';
   if(!confirm(`删除${label}「${x.title||'无标题'}」？\n${served?'将移到回收站，保留 30 天后自动彻底删除。':'此操作将从当前浏览器移除这条记录。'}`))return;
-  try{if(served){await removeItem(x.id);if(trashState==='ready'&&!trash.some(t=>t.id===x.id)){trash.unshift({...x,deletedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+30*864e5).toISOString()});render()}}else{items.splice(items.indexOf(x),1);render()}if(!chosen()||matchMedia('(width < 600px)').matches)page('list');toast(`已删除${label}`)}catch(err){toast(err.message||'删除失败，请重试')}return}
-if('priority' in d){if(chosen().p===d.priority)return;touch(chosen());chosen().p=d.priority;render();return}
+  try{if(served){await api.removeItem(x.id);if(trashState==='ready'&&!trash.some(t=>t.id===x.id)){trash.unshift({...x,deletedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+30*864e5).toISOString()});if(view==='回收站')render();else updateTrashBadge()}}else{items.splice(items.indexOf(x),1);persist([]);render()}if(!chosen()||matchMedia('(width < 600px)').matches)page('list');toast(`已删除${label}`)}catch(err){toast(err.message||'删除失败，请重试')}return}
+if('priority' in d){const x=chosen();if(x.p===d.priority)return;x.p=d.priority;changed(x);render();return}
 if(d.nav){const close=d.nav==='close';if(matchMedia('(width > 820px)').matches){$('.app').dataset.navCollapsed=String(close);try{localStorage.setItem('jot.ui.navCollapsed',String(close))}catch{}}else page(close?'list':'side');$(close?'.nav-open':'.nav-close').focus();return}
 if(d.page){page(d.page);return}
 if(b.id==='kind'){kind=kind==='TODO'?'笔记':'TODO';updateComposer();$('#newtitle').focus();return}
-if('convert' in d){let x=chosen();touch(x);x.t=x.t==='TODO'?'笔记':'TODO';x.done=false;x.next=false;x.no=0;render();return}
-if('history' in d){const x=chosen();if(served)openHistory(x,()=>syncPending?.(x.id));else toast('历史版本仅在连接 Jot 服务时可用');return}
-if('source' in d){const id=chosen().id;editMarkdown(chosen(),(original,body)=>{const x=items.find(it=>it.id===id);if(!x||x.body!==original)return false;x.body=body;touch(x);render();return true});return}
-if(d.action){if(d.action==='image')$('#file').click();else writer?.act(d.action);return}
-if(d.next!==undefined){let x=chosen();if(!x.next&&nextCount()>=3){toast('「接下来」最多放 3 件，先移出一件');return}touch(x);x.next=!x.next;if(x.next)x.no=Math.max(0,...items.filter(y=>y.next&&y!==x).map(y=>y.no))+1;render();return}
-if(d.move!==undefined){let list=visible(),i=list.findIndex(z=>z.id===+d.move),j=i+Number(b.getAttribute("d"));if(j<0||j>=list.length)return;touch(list[i]);touch(list[j]);[list[i].no,list[j].no]=[list[j].no,list[i].no];render();return}
+if('convert' in d){let x=chosen();x.t=x.t==='TODO'?'笔记':'TODO';x.done=false;x.next=false;x.no=0;changed(x);render();return}
+if('history' in d){const x=chosen();if(served)openHistory(x,()=>api.syncPending(x.id));else toast('历史版本仅在连接 Jot 服务时可用');return}
+if('source' in d){const id=chosen().id;editMarkdown(chosen(),(original,body)=>{const x=items.find(it=>it.id===id);if(!x||x.body!==original)return false;x.body=body;changed(x);render();return true},canEdit);return}
+if(d.action){if(!canWrite('body'))return;if(d.action==='image')$('#file').click();else writer?.act(d.action);return}
+if(d.next!==undefined){let x=chosen();if(!x.next&&nextCount()>=3){toast('「接下来」最多放 3 件，先移出一件');return}x.next=!x.next;if(x.next)x.no=Math.max(0,...items.filter(y=>y.next&&y!==x).map(y=>y.no))+1;changed(x);render();return}
+if(d.move!==undefined){let list=visible(),i=list.findIndex(z=>z.id===+d.move),j=i+Number(b.getAttribute("d"));if(j<0||j>=list.length)return;[list[i].no,list[j].no]=[list[j].no,list[i].no];changed([list[i],list[j]]);render();return}
 if(d.view||d.filter||d.item||d.fold){if(d.view){view=d.view;query='';$('#q').value='';editing=false;if(view==='回收站'&&trashState==='ready'){trashState='loading';void loadTrash()}page('list')}if(d.filter){filter=d.filter;editing=false}if(d.item){sel=+d.item;editing=false;page('detail')}if(d.fold)fold.has(d.fold)?fold.delete(d.fold):fold.add(d.fold);render()}});
-document.addEventListener('change',e=>{let el=e.target;if(el.matches('.titlefield')){let x=chosen();const title=el.value.trim()||'无标题';if(title!==x.title)touch(x);x.title=title;el.value=x.title;persist();const b=document.querySelector(`[data-item="${x.id}"] b`);if(b)b.textContent=x.title;return}if(el.dataset.check){let t=items.find(x=>x.id===+el.dataset.check);touch(t);t.done=el.checked;if(t.done)t.next=false;render()}else if(el.id==='date'){const x=chosen();touch(x);x.date=el.value;x.time=x.date?(x.time||'09:00'):'';if(x.t!=="TODO"){x.next=false;x.done=false}else if(x.done&&x.date)toast('待办已完成，不会发送提醒');render()}else if(el.id==='time'){const x=chosen();touch(x);x.time=el.value||'09:00';if(x.t==='TODO'&&x.done)toast('待办已完成，不会发送提醒');render()}else if(['type','grp','prio'].includes(el.id)){const x=chosen();touch(x);x[{type:'t',grp:'g',prio:'p'}[el.id]]=el.value;if(x.t!=="TODO"){x.next=false;x.done=false}render()}});
+document.addEventListener('change',e=>{const el=e.target;if(el.matches('.titlefield')){commitTitle();return}if(!el.matches(writeControls)||!canEdit())return;
+  const x=el.dataset.check?items.find(it=>it.id===+el.dataset.check):chosen();if(!x)return;
+  if(el.dataset.check){x.done=el.checked;if(x.done)x.next=false}
+  else if(el.id==='date'){x.date=el.value;x.time=x.date?(x.time||'09:00'):'';if(x.t!=='TODO'){x.next=false;x.done=false}else if(x.done&&x.date)toast('待办已完成，不会发送提醒')}
+  else if(el.id==='time'){x.time=el.value||'09:00';if(x.t==='TODO'&&x.done)toast('待办已完成，不会发送提醒')}
+  else if(['type','grp','prio'].includes(el.id)){x[{type:'t',grp:'g',prio:'p'}[el.id]]=el.value;if(x.t!=='TODO'){x.next=false;x.done=false}}
+  else return;
+  changed(x);render();
+});
 $('#q').oninput=e=>{query=e.target.value.trim();editing=false;if(query&&view==='回收站')view='所有';render()};$('#q').onkeydown=e=>{if(e.key==='Enter')page('list')};
 function quickTodo(){kind='TODO';if(view==='回收站'){view='所有';query='';$('#q').value='';render()}page('list');updateComposer();$('#newtitle').focus()}
 // Window activation and tab visibility can both fire for the same return.
 let awaitingForeground=true;
 function focusOnReturn(){
-  if(!awaitingForeground||document.hidden||!document.hasFocus()||$('.app').inert)return;
+  if(!awaitingForeground||document.hidden||!document.hasFocus()||$('.app').inert||!canEdit())return;
   awaitingForeground=false;
-  if(view==='回收站')return;
+  if(view==='回收站'||linkedPending||writing||document.activeElement?.matches('#q,.titlefield,[contenteditable=true]'))return;
   if(document.querySelector('dialog[open]'))return;
   // Keep a partially written note draft in its original mode.
-  if(kind==='笔记'&&$('#newtitle').value){page('list');$('#newtitle').focus();return}
+  if($('#newtitle').value){page('list');$('#newtitle').focus();return}
   quickTodo();
 }
 window.addEventListener('blur',()=>{awaitingForeground=true});
+document.addEventListener('pointerdown',()=>{awaitingForeground=false},true);
 window.addEventListener('focus',()=>requestAnimationFrame(focusOnReturn));
 document.addEventListener('visibilitychange',()=>{if(document.hidden)awaitingForeground=true;else requestAnimationFrame(focusOnReturn)});
 document.addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.isComposing||e.keyCode===229||$('.app').inert||document.querySelector('dialog[open]'))return;
   if((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='k'){
-    e.preventDefault();e.stopPropagation();if(!e.repeat)quickTodo();return;
+    e.preventDefault();e.stopPropagation();if(!e.repeat){if(canEdit())quickTodo();else toast(lockedHint)}return;
   }
   if(e.key==='Escape'){const m=document.querySelector('.detail-actions details[open]');if(m){m.open=false;m.querySelector('summary').focus()}}
 },true);
-$('.compose').onsubmit=e=>{e.preventDefault();let v=$('#newtitle').value.trim();if(!v)return;let x=add({t:kind,title:v,g:!query&&groups.includes(view)?view:'',p:kind==='TODO'&&!query&&['高优先级','中优先级','低优先级'].includes(view)?view[0]:''});sel=x.id;editing=false;fold.delete(x.g||'未分组');$('#newtitle').value='';kind='TODO';render();page('list');toast(visible().includes(x)?'已添加':'已添加，当前筛选未展示')};
-let syncPending,removeItem,adopt;
-if(served){items.length=0;$('.app').inert=true;connect(items,()=>{$('.app').inert=false;render();focusOnReturn()},groups).then(mark=>{markServer=mark.mark;syncPending=mark.syncPending;removeItem=mark.removeItem;adopt=mark.adopt;refreshGroups=mark.refreshGroups;mark.onReady(()=>void prefetchTrash())})}else{render();focusOnReturn()}
+$('.compose').onsubmit=e=>{e.preventDefault();const input=$('#newtitle'),v=input.value.trim();if(!v||input.readOnly)return;let x=add({t:kind,title:v,g:!query&&groups.includes(view)?view:'',p:kind==='TODO'&&!query&&['高优先级','中优先级','低优先级'].includes(view)?view[0]:''});persist(x);sel=x.id;editing=false;fold.delete(x.g||'未分组');input.value='';kind='TODO';render();page('list');toast(visible().includes(x)?'已添加':'已添加，当前筛选未展示')};
+if(served){setupDeviceSettings(toast);items.length=0;$('.app').inert=true;connect(items,ids=>{$('.app').inert=false;render(ids);focusOnReturn()},groups,settleInput).then(service=>{
+  api=service;api.onAccessChange?.(()=>{applyAccess();focusOnReturn()});applyAccess();focusOnReturn();
+})}else{render();focusOnReturn()}

@@ -33,7 +33,7 @@ const bubble=$prose(()=>new Plugin({view(view){
   for(const [key,label,glyph] of formats){const b=document.createElement('button');b.type='button';b.dataset.mark=key;b.title=label;b.setAttribute('aria-label',label);b.textContent=glyph;menu.append(b);
     b.onmousedown=e=>e.preventDefault();b.onclick=()=>{const {state,dispatch}=view;toggleMark(state.schema.marks[key])(state,dispatch);view.focus();schedule()};}
   function draw(){frame=0;const sel=view.state.selection, native=document.getSelection();menu.hidden=true;
-    if(!(sel instanceof TextSelection)||sel.empty||view.composing||!native?.rangeCount||!view.dom.contains(native.anchorNode)||!view.dom.contains(native.focusNode)||!view.hasFocus()&&!menu.contains(document.activeElement))return;
+    if(!view.editable||!(sel instanceof TextSelection)||sel.empty||view.composing||!native?.rangeCount||!view.dom.contains(native.anchorNode)||!view.dom.contains(native.focusNode)||!view.hasFocus()&&!menu.contains(document.activeElement))return;
     const rect=native.getRangeAt(0).getBoundingClientRect(),clip=view.dom.closest('.detail').getBoundingClientRect(),top=Math.max(0,clip.top),bottom=Math.min(innerHeight,clip.bottom);
     if(!rect.width||rect.bottom<top||rect.top>bottom)return;
     let enabled=false;for(const b of menu.children){const type=view.state.schema.marks[b.dataset.mark];b.disabled=!toggleMark(type)(view.state);b.setAttribute('aria-pressed',String(view.state.doc.rangeHasMark(sel.from,sel.to,type)));enabled ||= !b.disabled}if(!enabled)return;

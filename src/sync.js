@@ -1,84 +1,191 @@
 import {login} from './login.js';
 import {pushImages} from './storage.js';
-const key='jot.server.workspace.v1';
+import {loadWorkspace,commitWorkspace} from './workspace-db.js';
+import {deviceHeaders} from './device.js';
+
 export const newID=()=>crypto.getRandomValues(new Uint32Array(1))[0]*1048576+Math.floor(Math.random()*1048575)+1;
-const signature=x=>JSON.stringify([x.t,x.title,x.body,x.g,x.p,x.date,x.time,x.done,x.next,x.no,x.createdAt,x.updatedAt]);
-export async function connect(items,render,groups){
+const sameContent=(a,b)=>['t','title','body','g','p','date','time','done','next','no','createdAt','updatedAt'].every(k=>a[k]===b[k]);
+async function check(r){if(!r.ok){const data=await r.json().catch(()=>({}));throw Object.assign(Error(data.message||`服务端返回 ${r.status}`),{status:r.status})}return r.json()}
+
+export async function connect(items,render,groups,settleInput=()=>{}){
   const badge=document.querySelector('.sidefoot'),status=document.createElement('button');
   status.className='sync-state';status.type='button';status.setAttribute('aria-live','polite');badge.replaceChildren();
-  const say=(label,state='notice',detail='')=>{
-    const host=state==='ok'?badge:document.body;
-    if(status.parentNode!==host)host.append(status);
-    status.dataset.state=state;status.disabled=!ready;
+  const byId=new Map(),dirty=new Set(),assets=new Set(),due=new Map(),deleting=new Set();
+  const readyHooks=[],accessHooks=[];
+  let revs={},cursor=null,ready=false,access=false,localFault=false,offlineReady=false;
+  let localTail=Promise.resolve(),netTail=Promise.resolve(),pullTask=null,uploadQueued=false,authDialog=null;
+  let uploadTimer,away=false,accessGeneration=0,pullGeneration=-1;
+  function say(label,state='notice',detail=''){
+    if(localFault){label='本机保存失败，请勿关闭';state='error';detail='请复制尚未同步的内容，检查浏览器存储空间'}
+    const needsAttention=state==='error'||state==='auth'||state==='conflict';
+    const host=needsAttention?document.body:badge;if(status.parentNode!==host)host.append(status);
     if(status.textContent!==label)status.textContent=label;
+    status.dataset.state=state;status.disabled=!ready||localFault;
     status.title=[detail,offlineReady?'离线已就绪':'',ready?'点击同步':''].filter(Boolean).join(' · ');
-  };
-  const pending=()=>say(`未同步 · ${dirty.size} 条`,'pending',navigator.onLine?'更改已保存在本机':'已离线，更改已保存在本机');
-  const offline=()=>dirty.size?pending():say('已离线','offline','本机没有待上传的更改');
-  let ready=false,busy=false,dirty=new Set(),revs={},seen=new Map(),assets=new Set(),timer,offlineReady=false,readyHooks=[];
-  const store=()=>localStorage.setItem(key,JSON.stringify({items,revs,groups,dirty:[...dirty]}));
-  const mark=()=>{if(!ready)return;let changed=false;for(const x of items){const s=signature(x);if(seen.get(x.id)!==s){seen.set(x.id,s);dirty.add(x.id);changed=true}}if(changed){try{store();pending();clearTimeout(timer);timer=setTimeout(sync,650)}catch{say('本机保存失败，请勿关闭','error')}}};
-  function replace(x){const i=items.findIndex(y=>y.id===x.id);if(i<0)items.push(x);else items[i]=x;seen.set(x.id,signature(x));revs[x.id]=x.rev}
-  const deleting=new Set();
-  function forget(id){const i=items.findIndex(y=>y.id===id);if(i!==-1)items.splice(i,1);dirty.delete(id);seen.delete(id);delete revs[id]}
-  function keepConflict(x){const fork={...x,id:newID(),rev:0,title:x.title+'（本机冲突副本）',next:false,no:0};items.push(fork);dirty.add(fork.id);seen.set(fork.id,signature(fork))}
-  function adopt(x){replace(x);dirty.delete(x.id);store();render()}
-  const editorActive=()=>document.activeElement?.matches('input:not(#newtitle):not([type=checkbox]),textarea,[contenteditable=true]');
-  async function sync(){if(!ready||busy)return;if(!navigator.onLine){offline();return}busy=true;let redraw=false,conflict=false;
-   const progress=setTimeout(()=>say('同步中…','busy','正在与服务端交换更改'),250);if(dirty.size)say('同步中…','busy');
-   try{const gc=await fetch('/api/groups');if(gc.status===401){say('需要重新连接','auth','点击输入 Token，待同步更改会保留');return}if(!gc.ok)throw Error('无法读取分组');const fresh=await gc.json();if(JSON.stringify(fresh)!==JSON.stringify(groups)){groups.splice(0,groups.length,...fresh);redraw=true;store()}
-    for(const id of [...dirty]){
-      const x=items.find(y=>y.id===id);if(!x)continue;
-      if(x.g&&!groups.includes(x.g)){x.g='';seen.set(x.id,signature(x));redraw=true;store()}
-      const copy={...x,rev:revs[id]||0},snap=signature(copy);await pushImages(copy.body,assets);
-      const r=await fetch('/api/items/'+id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(copy)});
-      if(r.status===401){say('需要重新连接','auth','点击输入 Token，待同步更改会保留');return}
-      if(r.status===409){
-        const {current}=await r.json();if(current===null||signature(current)!==signature(x)){keepConflict(x);conflict=true}
-        if(current===null)forget(id);else{replace(current);dirty.delete(id)}
-        // The mounted editor still refers to x. Detach it before another network await.
-        store();render();redraw=false;continue;
-      }else{if(!r.ok)throw Error((await r.json()).message);revs[id]=(await r.json()).rev;if(signature(x)===snap)dirty.delete(id)}store()
-    }
-    // Never replace the editor while the user is typing or composing.
-    if(!editorActive()){const r=await fetch('/api/items');if(r.status===401){say('需要重新连接','auth','点击输入 Token，待同步更改会保留');return}if(!r.ok)throw Error('暂时无法读取服务端');const remote=await r.json();if(!editorActive()){
-      const ids=new Set(remote.map(x=>x.id));
-      for(const x of remote){if(!dirty.has(x.id)&&!deleting.has(x.id)&&revs[x.id]!==x.rev){replace(x);redraw=true}}
-      for(const x of [...items]){if(!ids.has(x.id)&&!dirty.has(x.id)&&!deleting.has(x.id)){forget(x.id);redraw=true}}
-      if(redraw)store()}}
-    if(redraw)render();conflict?say('发现冲突 · 已保留副本','pending'):dirty.size?pending():say('已同步','ok','本机更改已保存到服务端');if(dirty.size)timer=setTimeout(sync,1000)
-   }catch(e){if(!navigator.onLine)offline();else if(e.message.includes('认证'))say('需要重新连接','auth');else say(dirty.size?`未同步 · ${dirty.size} 条 · 重试`:'连接失败 · 重试','error',e.message)}finally{clearTimeout(progress);busy=false}}
-  status.onclick=async()=>{if(status.dataset.state==='auth')await login();await sync()};
-  async function start(){let cached=localStorage.getItem(key);if(cached){const data=JSON.parse(cached);items.splice(0,items.length,...data.items);if(Array.isArray(data.groups))groups.splice(0,groups.length,...data.groups);dirty=new Set(data.dirty);revs=data.revs;for(const x of items)seen.set(x.id,signature(x))}else{let r=await fetch('/api/items');if(r.status===401){await login();r=await fetch('/api/items')}if(!r.ok)throw Error('首次连接需要可用的服务端');const gc=await fetch('/api/groups');if(!gc.ok)throw Error('无法读取分组');groups.splice(0,groups.length,...await gc.json());items.length=0;for(const x of await r.json())replace(x);store()}
-    ready=true;render();for(const f of readyHooks)f();readyHooks=[];dirty.size?pending():say('正在连接…','busy');void sync();window.addEventListener('offline',offline);window.addEventListener('online',sync);window.addEventListener('focus',sync);setInterval(()=>{if(!document.hidden)void sync()},15000);
-    if('serviceWorker' in navigator){try{await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;offlineReady=true;if(!dirty.size&&!busy)void sync()}catch{say('离线启动尚未就绪')}}}
-  say('正在打开小记…','busy');
-  if(!navigator.locks){say('请通过 localhost 或 HTTPS 打开正式版','error');return {}}
-  async function syncPending(id){if(!dirty.has(id))return;while(busy)await new Promise(r=>setTimeout(r,40));if(dirty.has(id))await sync()}
-  async function removeItem(id){
-    if(!ready||!navigator.onLine)throw Error('删除需要连接服务端');
-    if(deleting.has(id))throw Error('正在删除此条目');
-    const item=items.find(x=>x.id===id);if(!item)throw Error('条目已发生变化，请重新确认');
-    const snap=signature(item),rev=revs[id],wasDirty=dirty.has(id);
-    deleting.add(id);
-    try{
-      // A conflicting upload replaces the object: never delete the revision that won the conflict.
-      if(wasDirty)await syncPending(id);
-      while(busy)await new Promise(r=>setTimeout(r,40));
-      if(items.find(x=>x.id===id)!==item||signature(item)!==snap||(!wasDirty&&revs[id]!==rev))throw Error('条目已发生变化，请重新确认');
-      if(dirty.has(id)||!revs[id])throw Error('本机更改尚未同步，未删除');
-      busy=true;
-      try{
-        let r;try{r=await fetch('/api/items/'+id,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({rev:revs[id]})})}catch{throw Error('无法确认删除结果，本机条目已保留')}
-        if(r.status===409)throw Error('服务端版本已更新，请同步并重新确认');
-        if(r.status===404)throw Error('服务端已无此条目，请同步后查看');
-        if(r.status===401){say('需要重新连接','auth');throw Error('请重新连接后再删除')}
-        if(!r.ok||(await r.json()).ok!==true)throw Error('删除失败，本机条目已保留');
-        const changed=signature(item)!==snap;if(changed)keepConflict(item);
-        forget(id);store();render();
-        if(changed)say('删除期间的编辑已保留为副本','pending');else if(dirty.size)pending();else say('已同步','ok');
-      }finally{busy=false;if(dirty.size){clearTimeout(timer);timer=setTimeout(sync,650)}}
-    }finally{deleting.delete(id)}
   }
-  navigator.locks.request('jot-writing-window',{ifAvailable:true},async lock=>{if(!lock){say('另一标签正在编辑，请关闭它再刷新');return}await start();await new Promise(()=>{})}).catch(e=>say('启动失败：'+e.message,'error'));return {mark,syncPending,removeItem,adopt,onReady:f=>{if(ready)f();else readyHooks.push(f)},refreshGroups:async()=>{store();while(busy)await new Promise(r=>setTimeout(r,40));await sync()}};
+  function setAccess(value){if(access===value)return;access=value;for(const hook of accessHooks)hook()}
+  function summary(){
+    if(!navigator.onLine){say(dirty.size?`离线 · ${dirty.size} 条待上传`:'离线 · 只读','offline');return}
+    if(!access){say('等待同步 · 只读','notice');return}
+    if(dirty.size)say(`待上传 · ${dirty.size} 条`,'pending');else say('已同步','ok');
+  }
+  function failure(e){
+    if(e.status===401||e.message.includes('认证')){setAccess(false);say('需要重新连接','auth','点击输入 Token，本机修改会保留')}
+    else{if(!navigator.onLine)setAccess(false);say('同步失败 · 重试','error',e.message)}
+  }
+  function store(change){
+    // commitWorkspace snapshots synchronously and commits in call order, even while a network request is in flight.
+    localTail=commitWorkspace(change);localTail.catch(()=>{localFault=true;setAccess(false);say('本机保存失败，请勿关闭')});return localTail;
+  }
+  const row=x=>({item:x,rev:revs[x.id]||0,dirty:dirty.has(x.id)});
+  function serial(fn){const job=netTail.then(fn);netTail=job.catch(()=>{});return job}
+  function install(x){byId.set(x.id,x);revs[x.id]=x.rev;dirty.delete(x.id);due.delete(x.id)}
+  function forget(id){byId.delete(id);delete revs[id];dirty.delete(id);due.delete(id)}
+  function updateList(){items.length=0;for(const x of byId.values())items.push(x)}
+  function fork(x){const copy={...x,id:newID(),rev:0,title:x.title+'（本机冲突副本）',next:false,no:0};byId.set(copy.id,copy);revs[copy.id]=0;dirty.add(copy.id);return copy}
+
+  // Only editing a body starts this timer. It never pulls the library and has no maximum wait.
+  function armUpload(){
+    clearTimeout(uploadTimer);if(!access||!navigator.onLine||localFault)return;
+    let first=Infinity;for(const t of due.values())first=Math.min(first,t);
+    if(first!==Infinity)uploadTimer=setTimeout(queueUpload,Math.max(0,first-Date.now()));
+  }
+  function mark(changed,mode='now'){
+    if(!ready||localFault)return;
+    const list=Array.isArray(changed)?changed:[changed];
+    for(const x of list){byId.set(x.id,x);dirty.add(x.id);due.set(x.id,mode==='body'?Date.now()+2000:0)}
+    void store({put:list.map(row)}).catch(()=>{});summary();armUpload();
+  }
+  function queueUpload(){
+    if(uploadQueued)return;uploadQueued=true;
+    serial(async()=>{
+      try{
+        if(!access||!navigator.onLine||localFault)return;
+        for(const id of [...dirty]){
+          if(!access||localFault||!navigator.onLine)break;
+          if(deleting.has(id)||!due.has(id)||due.get(id)>Date.now())continue;
+          due.delete(id); // a failed send retries on user action/reconnection, not in a timer loop
+          try{await upload(id)}catch(e){failure(e)}
+        }
+      }finally{uploadQueued=false;armUpload()}
+    });
+  }
+  async function upload(id,force=false){
+    await localTail;if(localFault)throw Error('本机未保存');
+    const x=byId.get(id);if(!x||!dirty.has(id)||(!force&&due.get(id)>Date.now()))return;
+    if(x.g&&!groups.includes(x.g)){x.g='';await store({put:[row(x)]})}
+    const copy={...x,rev:revs[id]||0};await pushImages(copy.body,assets);
+    // An image transfer or disk write can overlap further typing. Do not send until the new pause.
+    if(!sameContent(copy,x))return;
+    const r=await fetch('/api/items/'+id,{method:'PUT',headers:{'Content-Type':'application/json',...deviceHeaders()},body:JSON.stringify(copy)});
+    if(r.status===409){
+      const {current}=await r.json();await settleInput(new Set([id]));
+      // A lost ACK can leave exactly the submitted content on the server. Keep newer local edits on that base.
+      if(current&&sameContent(current,copy)){
+        x.rev=revs[id]=current.rev;if(sameContent(copy,x)){dirty.delete(id);due.delete(id)}await store({put:[row(x)]});summary();return;
+      }
+      const kept=!current||!sameContent(current,x)?fork(x):null;
+      if(current)install(current);else forget(id);
+      if(kept)due.set(kept.id,Date.now());updateList();
+      const write=store({put:[...(current?[row(current)]:[]),...(kept?[row(kept)]:[])],remove:current?[]:[id]});
+      render(new Set([id,...(kept?[kept.id]:[])]));await write;
+      if(kept)say('发现冲突 · 已保留副本','conflict');else summary();return;
+    }
+    const {rev}=await check(r);x.rev=revs[id]=rev;
+    if(sameContent(x,copy)){dirty.delete(id);due.delete(id)}
+    await store({put:[row(x)]});summary();
+    // Only a successful pull advances the library cursor, never an individual PUT.
+  }
+
+  async function pull(generation){
+    const headers=deviceHeaders(); // Assign the site ID on first open, even when this pull starts offline.
+    if(localFault)throw Error('本机未保存');if(!navigator.onLine){setAccess(false);summary();return}
+    say('正在同步…','busy');const url=cursor?'/api/sync?since='+encodeURIComponent(cursor):'/api/sync';
+    const page=await check(await fetch(url,{cache:'no-store',headers}));
+    const removed=new Set(page.deleted),received=new Set(page.items.map(x=>x.id));
+    if(page.full)for(const id of byId.keys())if(!received.has(id))removed.add(id);
+    const candidates=new Set(removed);
+    for(const x of page.items)if(page.full||revs[x.id]!==x.rev)candidates.add(x.id);
+    if(candidates.size)await settleInput(candidates);
+    const changed=new Set(),put=[],remove=[];
+    for(const x of page.items){
+      if(dirty.has(x.id))continue; // Keep both the local draft and its original write revision.
+      const old=byId.get(x.id);
+      if(old&&revs[x.id]===x.rev&&(!page.full||sameContent(old,x)))continue;
+      install(x);changed.add(x.id);put.push(row(x));
+    }
+    for(const id of removed)if(byId.has(id)&&!dirty.has(id)){forget(id);remove.push(id);changed.add(id)}
+    const newGroups=page.groups!==undefined&&JSON.stringify(page.groups)!==JSON.stringify(groups);
+    if(newGroups)groups.splice(0,groups.length,...page.groups);
+    const write=cursor!==page.cursor||put.length||remove.length||page.groups!==undefined
+      ?store({cursor:page.cursor,put,remove,...(page.groups!==undefined?{groups:page.groups}:{})}):localTail;
+    if(changed.size)updateList();if(changed.size||newGroups)render(changed);
+    await write;cursor=page.cursor;
+    if(generation!==accessGeneration||!navigator.onLine||localFault)return;
+    setAccess(true);summary();for(const id of dirty)if(!due.has(id))due.set(id,0);armUpload();
+  }
+  function requestPull(){
+    const generation=accessGeneration;
+    if(!pullTask||generation!==pullGeneration){
+      pullGeneration=generation;
+      const task=serial(()=>pull(generation)).catch(e=>{if(generation===accessGeneration){setAccess(false);failure(e)}throw e})
+        .finally(()=>{if(pullTask===task)pullTask=null});
+      pullTask=task;
+    }return pullTask;
+  }
+  function foreground(event){
+    // Consume the departure once: focus, visibility and native resume may arrive far apart.
+    if(!away||(document.hidden&&event?.type!=='jot:foreground'))return;
+    away=false;accessGeneration++;setAccess(false);summary();void requestPull().catch(()=>{});
+  }
+  function resetForeground(){away=true}
+  function online(){accessGeneration++;setAccess(false);void requestPull().catch(()=>{})}
+  function offline(){accessGeneration++;setAccess(false);summary()}
+  async function manual(){
+    if(status.dataset.state==='auth'){authDialog??=login().finally(()=>{authDialog=null});await authDialog}
+    await requestPull();
+  }
+  status.onclick=()=>void manual().catch(failure);
+
+  function syncPending(id){return serial(async()=>{if(access&&dirty.has(id))await upload(id,true)})}
+  async function removeItem(id){
+    if(!access||!navigator.onLine)throw Error('删除需要先同步');
+    if(deleting.has(id))throw Error('正在删除此条目');
+    const item=byId.get(id);if(!item)throw Error('条目已发生变化，请重新确认');
+    const snap={...item},rev=revs[id],wasDirty=dirty.has(id);deleting.add(id);
+    try{await serial(async()=>{
+      if(!access||!navigator.onLine)throw Error('删除需要先同步');
+      if(wasDirty&&dirty.has(id))await upload(id,true);
+      if(byId.get(id)!==item||!sameContent(item,snap)||(!wasDirty&&revs[id]!==rev))throw Error('条目已发生变化，请重新确认');
+      if(dirty.has(id)||!revs[id])throw Error('本机更改尚未同步，未删除');
+      const r=await fetch('/api/items/'+id,{method:'DELETE',headers:{'Content-Type':'application/json',...deviceHeaders()},body:JSON.stringify({rev:revs[id]})});
+      if(r.status===409)throw Error('服务端已更新，请同步后重新确认');await check(r);await settleInput(new Set([id]));
+      const kept=!sameContent(snap,item)?fork(item):null;if(kept)due.set(kept.id,0);
+      forget(id);updateList();const write=store({put:kept?[row(kept)]:[],remove:[id]});render(new Set([id]));await write;summary();
+    })}finally{deleting.delete(id);armUpload()}
+  }
+  // Restores and group changes are server-side writes; pull them through the same cursor as all other changes.
+  const adopt=()=>{accessGeneration++;return requestPull()};
+  async function start(){
+    const data=await loadWorkspace();revs=data.revs;cursor=data.cursor;
+    if(data.groups)groups.splice(0,groups.length,...data.groups);
+    for(const x of data.items)byId.set(x.id,x);for(const id of data.dirty)dirty.add(id);updateList();
+    ready=true;render();for(const hook of readyHooks)hook();readyHooks.length=0;
+    window.addEventListener('offline',offline);window.addEventListener('online',online);
+    window.addEventListener('blur',resetForeground);window.addEventListener('focus',foreground);
+    window.addEventListener('jot:background',resetForeground);
+    window.addEventListener('jot:foreground',foreground);
+    document.addEventListener('visibilitychange',()=>document.hidden?resetForeground():foreground());
+    away=document.hidden;
+    if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{offlineReady=true;if(status.dataset.state==='ok')summary()}).catch(()=>{});
+    try{await requestPull()}catch(e){if(e.status===401&&!cursor&&!data.items.length)await manual()}
+  }
+  say('正在打开小记…','busy');
+  if(navigator.locks)navigator.locks.request('jot-writing-window',{ifAvailable:true},async lock=>{
+    if(!lock){say('另一标签正在编辑，请关闭它再刷新','error');return}
+    try{await start()}catch(e){if(!ready)say('启动失败：'+e.message,'error');else failure(e)}await new Promise(()=>{});
+  }).catch(e=>say('启动失败：'+e.message,'error'));
+  else say('请通过 localhost 或 HTTPS 打开正式版','error');
+  return {mark,syncPending,removeItem,adopt,refreshGroups:adopt,canEdit:()=>ready&&access&&!localFault,
+    onAccessChange:hook=>accessHooks.push(hook),onReady:hook=>{if(ready)hook();else readyHooks.push(hook)}};
 }

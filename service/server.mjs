@@ -28,6 +28,33 @@ const historyRoot=path.join(root,'history');
 const historyDir=id=>path.join(historyRoot,String(id));
 const trashTtl=30*24*60*60*1000;
 const checkpointMs=60*1000,lastCheckpoint=new Map();
+const editsFile=path.join(root,'edits.jsonl'),syncFile=path.join(root,'sync.jsonl');
+function deviceFor(req){
+  const name=req.headers['x-jot-device'];
+  if(typeof name==='string'&&/^[a-z0-9][a-z0-9-]{0,31}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(name))return name;
+  if(req.headers.authorization)return 'api';
+  const ua=req.headers['user-agent']||'';
+  if(/Android/i.test(ua))return /; wv\)/i.test(ua)?'android-webview':'android';
+  if(/iPhone|iPad/i.test(ua))return 'ios';
+  if(/Macintosh/i.test(ua))return 'mac';
+  if(/Windows/i.test(ua))return 'windows';
+  return 'browser';
+}
+function deviceNameFor(req){
+  const value=req.headers['x-jot-device-name'];
+  if(typeof value!=='string'||value.length>384)return; // 32 code points, at most 12 percent-encoded bytes each
+  try{return [...decodeURIComponent(value).replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu,'').trim()].slice(0,32).join('').trim()||undefined}catch{return}
+}
+// Diagnostic history only; a failed append must not invite a second mutation or pull.
+function appendAudit(file,fields){
+  try{
+    const line=JSON.stringify({at:new Date().toISOString(),...fields})+'\n';
+    const fd=fs.openSync(file,'a',0o600);
+    try{fs.fchmodSync(fd,0o600);fs.writeFileSync(fd,line)}finally{fs.closeSync(fd)}
+    return true;
+  }catch(e){console.error(`审计日志 ${path.basename(file)} 追加失败 (${e.code||'IO'})`);return false}
+}
+const logEdit=(device,op,itemId,rev,deviceName)=>appendAudit(editsFile,{device,deviceName,op,itemId,rev});
 function archivedRevs(dir){return fs.existsSync(dir)?fs.readdirSync(dir).filter(f=>/^[1-9]\d*\.md$/.test(f)).map(f=>Number(f.slice(0,-3))).sort((a,b)=>a-b):[]}
 function checkpointDue(id,dir){
   if(!lastCheckpoint.has(id)){
@@ -80,7 +107,7 @@ function purgeTrash(){
   for(const f of fs.readdirSync(trash)){
     if(!/^\d+\.md$/.test(f))continue;
     const file=path.join(trash,f);
-    try{if(fs.statSync(file).mtimeMs<cutoff){fs.unlinkSync(file);removed++}}catch{}
+    try{if(fs.statSync(file).mtimeMs<cutoff){fs.unlinkSync(file);removed++;logEdit('server','purge',Number(f.slice(0,-3)))}}catch{}
   }
   return removed;
 }
@@ -99,8 +126,41 @@ function trashNotes(){
 const all=()=>fs.readdirSync(notes).filter(f=>/^\d+\.md$/.test(f)).map(f=>read(f.slice(0,-3)));
 const catalogFile=path.join(root,'groups.json');
 const catalog=()=>fs.existsSync(catalogFile)?JSON.parse(fs.readFileSync(catalogFile,'utf8')):[...defaultGroups];
+
+// A log entry identifies a changed note (or null for the group catalog), not a
+// historical body. On restart, the new epoch makes all previous cursors expire.
+const syncEpoch=randomUUID(),logLimit=16384,changeLog=[];
+let syncSeq=0;
+function logChange(id){changeLog[syncSeq%logLimit]=id;syncSeq++}
+function syncSince(since){
+  const cursor=`${syncEpoch}:${syncSeq}`;
+  const match=since?.match(/^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}):(0|[1-9]\d{0,15})$/);
+  const after=match?Number(match[2]):-1;
+  let reason;
+  if(since===null)reason='initial';
+  else if(!match||!Number.isSafeInteger(after))reason='invalid';
+  else if(match[1]!==syncEpoch)reason='restart';
+  else if(after>syncSeq)reason='invalid';
+  else if(after<syncSeq-logLimit)reason='expired';
+  if(reason)return {page:{full:true,cursor,items:all(),deleted:[],groups:catalog()},reason};
+  const ids=new Set(),items=[],deleted=[];let groupsChanged=false;
+  for(let i=after;i<syncSeq;i++){
+    const id=changeLog[i%logLimit];if(id===null)groupsChanged=true;else ids.add(id);
+  }
+  for(const id of ids){if(fs.existsSync(notePath(id)))items.push(read(id));else deleted.push(id)}
+  const page={full:false,cursor,items,deleted};if(groupsChanged)page.groups=catalog();return {page};
+}
+function syncSummary(req,since,page,reason){
+  const itemCount=page.items.length,deletedCount=page.deleted.length,groupsChanged=!page.full&&page.groups!==undefined;
+  const mode=page.full?'full':itemCount||deletedCount||groupsChanged?'delta':'empty';
+  const summary={device:deviceFor(req),deviceName:deviceNameFor(req),from:reason==='invalid'?null:since,to:page.cursor,mode,itemCount,deletedCount,reason};
+  if(!page.full)summary.groupsChanged=groupsChanged;
+  if(mode==='delta'&&itemCount+deletedCount<=20){summary.itemIds=page.items.map(x=>x.id);summary.deletedIds=page.deleted}
+  return summary;
+}
 const mime={png:'image/png',jpeg:'image/jpeg',jpg:'image/jpeg',webp:'image/webp',gif:'image/gif',avif:'image/avif',bmp:'image/bmp'};
 const handle=async(req,res)=>{const url=req.url.split('?')[0];const send=(status,data,type='application/json')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'});res.end(type==='application/json'?JSON.stringify(data):data)};
+const audit=(op,id,rev)=>{if(!logEdit(deviceFor(req),op,id,rev,deviceNameFor(req)))res.setHeader('X-Jot-Audit','failed')};
 try{
   if(req.method==='GET'&&staticFiles.has(url)){const [type,data]=staticFiles.get(url);return send(200,data,type)}
   if(req.headers.origin){let host;try{host=new URL(req.headers.origin).host}catch{}if(host!==req.headers.host)fail(403,'不同来源')}
@@ -110,15 +170,22 @@ try{
     const nonce=randomBytes(24).toString('hex');res.setHeader('Set-Cookie',`jot=${nonce}.${sign(nonce)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${process.env.JOT_HTTPS==='1'?'; Secure':''}`);return send(200,{ok:true})}
   const cookie=(req.headers.cookie||'').match(/(?:^|;\s*)jot=([a-f0-9]{48})\.([a-f0-9]{64})(?:;|$)/);
   if(!(cookie&&equal(cookie[2],sign(cookie[1])))&&!equal(req.headers.authorization,'Bearer '+secret))fail(401,'需要连接 Jot');
+  if(url==='/api/sync'&&req.method==='GET'){
+    const since=new URLSearchParams(req.url.slice(url.length+1)).get('since');
+    const {page,reason}=syncSince(since),summary=syncSummary(req,since,page,reason);
+    // 'finish' confirms the response was written by the server, not that IndexedDB committed it.
+    res.once('finish',()=>{if(res.statusCode===200)appendAudit(syncFile,summary)});
+    return send(200,page);
+  }
   if(url==='/api/groups'){
     if(req.method==='GET')return send(200,catalog());
     if(req.method==='POST'){let op,name;try{({op,name}=JSON.parse(await bytes(req,1024)))}catch{fail(400,'无效请求')}
       if(!validGroup(name)||!['add','delete'].includes(op))fail(400,'分组名称无效或与系统入口重名');
       const list=catalog();if(op==='add'){if(list.includes(name))fail(409,'分组已存在');list.push(name)}else{
         if(!list.includes(name))fail(404,'分组不存在');
-        for(const x of all().filter(it=>it.g===name)){const {body,...meta}=x;meta.g='';meta.rev++;meta.updatedAt=new Date().toISOString();writeNote(meta,body,x)}
+        for(const x of all().filter(it=>it.g===name)){const {body,...meta}=x;meta.g='';meta.rev++;meta.updatedAt=new Date().toISOString();writeNote(meta,body,x);logChange(meta.id);audit('ungroup',meta.id,meta.rev)}
         list.splice(list.indexOf(name),1)
-      }atomic(catalogFile,JSON.stringify(list));return send(200,list)
+      }atomic(catalogFile,JSON.stringify(list));logChange(null);return send(200,list)
     }
   }
   if(url==='/api/items'&&req.method==='GET')return send(200,all());
@@ -130,11 +197,11 @@ try{
     if(req.method==='POST'&&trashMatch[2]){
       if(fs.existsSync(notePath(id)))fail(409,'已有同编号条目，无法还原');
       const {body,...meta}=readFile(file);
-      fs.renameSync(file,notePath(id));
+      fs.renameSync(file,notePath(id));logChange(id);
       // A group may have been removed while the note sat in the trash.
       if(meta.g&&!catalog().includes(meta.g)){meta.g='';meta.rev++;meta.updatedAt=new Date().toISOString();writeNote(meta,body,null)}
-      flushDir(trash);flushDir(notes);flushDir(root);return send(200,{...meta,body})}
-    if(req.method==='DELETE'){fs.unlinkSync(file);flushDir(trash);flushDir(root);return send(200,{ok:true})}
+      flushDir(trash);flushDir(notes);flushDir(root);audit('restore',id,meta.rev);return send(200,{...meta,body})}
+    if(req.method==='DELETE'){fs.unlinkSync(file);flushDir(trash);flushDir(root);audit('purge',id);return send(200,{ok:true})}
     fail(404,'未找到资源');
   }
   const historyMatch=url.match(/^\/api\/items\/([1-9]\d{0,15})\/history(?:\/([1-9]\d{0,15}))?$/);
@@ -148,8 +215,8 @@ try{
     const current=read(id);if(current.rev!==rev)return send(409,{current});
     fs.mkdirSync(trash,{recursive:true,mode:0o700});
     if(fs.existsSync(trashPath(id)))fail(409,'回收站已有同编号条目');
-    fs.renameSync(notePath(id),trashPath(id));const now=new Date();fs.utimesSync(trashPath(id),now,now);lastCheckpoint.delete(id);
-    flushDir(trash);flushDir(notes);flushDir(root);return send(200,{ok:true})}
+    fs.renameSync(notePath(id),trashPath(id));logChange(id);const now=new Date();fs.utimesSync(trashPath(id),now,now);lastCheckpoint.delete(id);
+    flushDir(trash);flushDir(notes);flushDir(root);audit('delete',id,current.rev);return send(200,{ok:true})}
   if(match&&req.method==='PUT'){
     const id=Number(match[1]);let x;try{x=JSON.parse(await bytes(req,4*1024*1024))}catch(e){if(e.code===413)throw e;fail(400,'JSON 格式错误')}
     if(x&&typeof x.time!=='string')x.time='';
@@ -159,7 +226,7 @@ try{
     if((prev?.rev??0)!==x.rev||(!prev&&fs.existsSync(trashPath(id))))return send(409,{current:prev});
     if(x.next&&(x.done||x.t!=='TODO'||all().filter(y=>y.next&&y.id!==id).length>=3))fail(422,'接下来最多三条未完成待办');
     const meta=Object.fromEntries(['id','t','title','g','p','date','time','done','next','no'].map(k=>[k,x[k]]));const now=new Date().toISOString();meta.createdAt=prev?.createdAt||(Number.isFinite(Date.parse(x.createdAt))?new Date(x.createdAt).toISOString():now);meta.updatedAt=Number.isFinite(Date.parse(x.updatedAt))?new Date(x.updatedAt).toISOString():now;meta.rev=x.rev+1;
-    writeNote(meta,x.body,prev);return send(200,{rev:meta.rev})}
+    writeNote(meta,x.body,prev);logChange(id);audit(prev?'update':'create',id,meta.rev);return send(200,{rev:meta.rev})}
   const file=url.match(/^\/api\/assets\/([a-f0-9-]{36}\.([a-z]+))$/);if(file&&Object.hasOwn(mime,file[2])){const dest=path.join(assets,file[1]);if(req.method==='GET'&&fs.existsSync(dest))return send(200,fs.readFileSync(dest),mime[file[2]]);if(req.method==='PUT'){const b=await bytes(req,20*1024*1024);if(!fs.existsSync(dest))atomic(dest,b);else if(!fs.readFileSync(dest).equals(b))fail(409,'附件名称冲突');return send(200,{ok:true})}}
   fail(404,'未找到资源');
 }catch(e){send(Number.isInteger(e.code)?e.code:500,{message:Number.isInteger(e.code)?e.message:'服务端文件操作失败'})}
