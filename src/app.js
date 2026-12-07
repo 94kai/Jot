@@ -14,7 +14,7 @@ const hero=add({t:'笔记',title:'周末逛书店',g:groups[0],body:'周六留�
 add({t:'TODO',title:'确认书展开放时间',g:groups[0],p:'高',date:'2026-12-05',time:'09:00',body:'出发前看一下周末场次，再把地址发给朋友。',next:true,no:1});
 add({t:'笔记',title:'十二月的阅读清单',g:groups[0],body:'把最近想读的散文和摄影书放在一起。'});
 add({t:'TODO',title:'整理本周的评审结论',g:'工作',p:'中',body:'把已确认的改动补到设计说明。',next:true,no:2});
-add({t:'笔记',title:'小记的交互约定',g:'工作',body:'任务和笔记共用同一份 Markdown 正文。'});
+add({t:'笔记',title:'Jot 的交互约定',g:'工作',body:'任务和笔记共用同一份 Markdown 正文。'});
 add({t:'笔记',title:'喜欢的装帧配色',g:'灵感',body:'浅纸色配墨绿，重点留给文字。'});
 add({t:'TODO',title:'找一下上次的收据'});
 add({t:'笔记',title:'路上想到的一句话',body:'先记下来，之后再整理。'});

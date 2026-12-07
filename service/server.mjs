@@ -14,7 +14,7 @@ const tokenPath=path.join(root,'token');
 if(!fs.existsSync(tokenPath)||process.argv.includes('--reset-token'))fs.writeFileSync(tokenPath,randomBytes(32).toString('hex')+'\n',{mode:0o600});
 if(process.argv.includes('--reset-token')){console.log('Token 已重置，所有旧会话已失效');process.exit()}
 const page=fs.readFileSync(path.join(here,'../dist/index.html'),'utf8').replace('<html lang="zh-CN">','<html lang="zh-CN" data-jot-server>').replace('<title>', '<link rel="manifest" href="/manifest.webmanifest"><title>');
-const icon=fs.readFileSync(path.join(here,'icon.svg')),manifest=JSON.stringify({name:'Jot 小记',short_name:'小记',start_url:'/',display:'standalone',background_color:'#fffdf8',theme_color:'#2f5d50',icons:[192,512].map(n=>({src:`/icon-${n}.png`,sizes:`${n}x${n}`,type:'image/png',purpose:'any maskable'}))});
+const icon=fs.readFileSync(path.join(here,'icon.svg')),manifest=JSON.stringify({name:'Jot',short_name:'Jot',start_url:'/',display:'standalone',background_color:'#fffdf8',theme_color:'#2f5d50',icons:[192,512].map(n=>({src:`/icon-${n}.png`,sizes:`${n}x${n}`,type:'image/png',purpose:'any maskable'}))});
 const sw=fs.readFileSync(path.join(here,'worker.js'),'utf8').replace('__VERSION__',createHash('sha256').update(page).update(icon).update(manifest).digest('hex').slice(0,16));
 const staticFiles=new Map([['/',['text/html; charset=utf-8',page]],['/app',['text/html; charset=utf-8',page]],['/sw.js',['text/javascript',sw]],['/manifest.webmanifest',['application/manifest+json',manifest]],['/icon.svg',['image/svg+xml',icon]]]);
 for(const n of [192,512])staticFiles.set(`/icon-${n}.png`,['image/png',fs.readFileSync(path.join(here,`icon-${n}.png`))]);

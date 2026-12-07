@@ -180,7 +180,7 @@ export async function connect(items,render,groups,settleInput=()=>{}){
     if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{offlineReady=true;if(status.dataset.state==='ok')summary()}).catch(()=>{});
     try{await requestPull()}catch(e){if(e.status===401&&!cursor&&!data.items.length)await manual()}
   }
-  say('正在打开小记…','busy');
+  say('正在打开 Jot…','busy');
   if(navigator.locks)navigator.locks.request('jot-writing-window',{ifAvailable:true},async lock=>{
     if(!lock){say('另一标签正在编辑，请关闭它再刷新','error');return}
     try{await start()}catch(e){if(!ready)say('启动失败：'+e.message,'error');else failure(e)}await new Promise(()=>{});
