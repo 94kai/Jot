@@ -26,17 +26,113 @@ const underline = $markSchema('jotUnderline', () => ({
   parseMarkdown:{match:n=>n.type==='jotUnderline', runner(s,n,t){s.openMark(t);s.next(n.children);s.closeMark(t)}},
   toMarkdown:{match:m=>m.type.name==='jotUnderline',runner(s,m){s.withMark(m,'jotUnderline')}}
 }));
-const formats=[['strong','加粗','B'],['emphasis','斜体','I'],['strike_through','删除线','S'],['jotUnderline','下划线','U']];
+
+const linkGlyph='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
+
+function applyLink(view, from, to, text, href) {
+  const link = view.state.schema.marks.link;
+  const tr = view.state.tr;
+  if (to > from) tr.delete(from, to);
+  if (text) {
+    tr.insertText(text, from);
+    if (href) tr.addMark(from, from + text.length, link.create({ href }));
+  }
+  view.dispatch(tr.scrollIntoView());
+  view.focus();
+}
+
+function removeLink(view, from, to) {
+  const link = view.state.schema.marks.link;
+  view.dispatch(view.state.tr.removeMark(from, to, link).scrollIntoView());
+  view.focus();
+}
+
+function linkDialog(view, from, to, text, href, removable = false) {
+  const dlg = document.createElement('dialog');
+  dlg.className = 'link-dialog';
+  dlg.setAttribute('aria-labelledby', 'link-dialog-title');
+  const removeBtn = removable ? '<button type="button" data-remove>删除链接</button>' : '';
+  dlg.innerHTML = `<form novalidate><h3 id="link-dialog-title">链接</h3>
+    <label for="link-dialog-text">显示文本</label><input id="link-dialog-text" type="text" autocomplete="off">
+    <label for="link-dialog-href">链接地址</label><input id="link-dialog-href" type="text" placeholder="https:// 或相对路径" autocomplete="off">
+    <p role="status"></p><footer>${removeBtn}<button type="button" data-cancel>取消</button><button type="submit">保存</button></footer></form>`;
+  const textInput = dlg.querySelector('#link-dialog-text');
+  const hrefInput = dlg.querySelector('#link-dialog-href');
+  const status = dlg.querySelector('[role=status]');
+  textInput.value = text;
+  hrefInput.value = href || '';
+  dlg.querySelector('[data-cancel]').onclick = () => dlg.close();
+  if (removable) dlg.querySelector('[data-remove]').onclick = () => { removeLink(view, from, to); dlg.close(); };
+  dlg.querySelector('form').onsubmit = (e) => {
+    e.preventDefault();
+    const nextText = textInput.value.trim();
+    const nextHref = hrefInput.value.trim();
+    if (nextHref && !isSafeHref(nextHref)) { status.textContent = '链接地址包含不支持的协议'; return; }
+    applyLink(view, from, to, nextText, nextHref);
+    dlg.close();
+  };
+  dlg.onclose = () => dlg.remove();
+  document.body.append(dlg);
+  dlg.showModal();
+  hrefInput.focus();
+  hrefInput.select();
+}
+
+const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:', 'tel:', 'ftp:']);
+function isSafeHref(href) {
+  const trimmed = String(href || '').trim();
+  if (!trimmed) return true;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(trimmed)?.[1];
+  return !scheme || SAFE_PROTOCOLS.has(`${scheme.toLowerCase()}:`);
+}
+const safeHref = (href) => (isSafeHref(href) ? String(href || '').trim() : '');
+
+// Mark view so a link shows an edit button on hover without breaking typing.
+export function linkMarkView(mark, view) {
+  const dom = document.createElement('a');
+  const contentDOM = document.createElement('span');
+  contentDOM.className = 'link-content';
+  const edit = document.createElement('button');
+  edit.type = 'button';
+  edit.className = 'link-edit';
+  edit.textContent = '\u270e';
+  edit.title = '编辑链接';
+  edit.setAttribute('aria-label', '编辑链接');
+  dom.append(contentDOM, edit);
+  const sync = (next) => {
+    dom.href = safeHref(next.attrs.href);
+    dom.title = next.attrs.title || '';
+  };
+  sync(mark);
+  edit.onmousedown = (e) => { e.preventDefault(); e.stopPropagation(); };
+  edit.onclick = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const from = view.posAtDOM(dom, 0);
+    const text = contentDOM.textContent || '';
+    linkDialog(view, from, from + text.length, text, mark.attrs.href || '', true);
+  };
+  return {
+    dom,
+    contentDOM,
+    update(next) { sync(next); return true; },
+    ignoreMutation(m) { return m.type !== 'selection'; },
+  };
+}
+
+const formats=[['strong','加粗','B'],['emphasis','斜体','I'],['strike_through','删除线','S'],['jotUnderline','下划线','U'],['link','链接',linkGlyph]];
 const bubble=$prose(()=>new Plugin({view(view){
   const menu=document.createElement('div');menu.className='format-bubble';menu.setAttribute('role','toolbar');menu.setAttribute('aria-label','选中文字格式');menu.hidden=true;document.body.append(menu);
   const events=new AbortController(), opts={signal:events.signal};let frame=0;
-  for(const [key,label,glyph] of formats){const b=document.createElement('button');b.type='button';b.dataset.mark=key;b.title=label;b.setAttribute('aria-label',label);b.textContent=glyph;menu.append(b);
-    b.onmousedown=e=>e.preventDefault();b.onclick=()=>{const {state,dispatch}=view;toggleMark(state.schema.marks[key])(state,dispatch);view.focus();schedule()};}
+  for(const [key,label,glyph] of formats){const b=document.createElement('button');b.type='button';b.dataset.mark=key;b.title=label;b.setAttribute('aria-label',label);b.innerHTML=glyph;menu.append(b);
+    b.onmousedown=e=>e.preventDefault();b.onclick=()=>{const {state,dispatch}=view;
+      if(key==='link'){const sel=state.selection;if(sel instanceof TextSelection&&!sel.empty){const t=state.doc.textBetween(sel.from,sel.to);linkDialog(view,sel.from,sel.to,t,t);}return}
+      toggleMark(state.schema.marks[key])(state,dispatch);view.focus();schedule()};}
   function draw(){frame=0;const sel=view.state.selection, native=document.getSelection();menu.hidden=true;
     if(!view.editable||!(sel instanceof TextSelection)||sel.empty||view.composing||!native?.rangeCount||!view.dom.contains(native.anchorNode)||!view.dom.contains(native.focusNode)||!view.hasFocus()&&!menu.contains(document.activeElement))return;
     const rect=native.getRangeAt(0).getBoundingClientRect(),clip=view.dom.closest('.detail').getBoundingClientRect(),top=Math.max(0,clip.top),bottom=Math.min(innerHeight,clip.bottom);
     if(!rect.width||rect.bottom<top||rect.top>bottom)return;
-    let enabled=false;for(const b of menu.children){const type=view.state.schema.marks[b.dataset.mark];b.disabled=!toggleMark(type)(view.state);b.setAttribute('aria-pressed',String(view.state.doc.rangeHasMark(sel.from,sel.to,type)));enabled ||= !b.disabled}if(!enabled)return;
+    let enabled=false;for(const b of menu.children){if(b.dataset.mark==='link'){b.disabled=false;enabled=true;continue}const type=view.state.schema.marks[b.dataset.mark];b.disabled=!toggleMark(type)(view.state);b.setAttribute('aria-pressed',String(view.state.doc.rangeHasMark(sel.from,sel.to,type)));enabled ||= !b.disabled}if(!enabled)return;
     menu.hidden=false;const h=menu.offsetHeight,w=menu.offsetWidth;menu.style.left=Math.max(6,Math.min(innerWidth-w-6,(rect.left+rect.right-w)/2))+'px';menu.style.top=Math.max(4,Math.min(bottom-h-4,rect.top-h-7>=top?rect.top-h-7:rect.bottom+7))+'px';
   }
   function schedule(){if(!frame)frame=requestAnimationFrame(draw)}

@@ -2,6 +2,7 @@ import {login} from './login.js';
 import {pushImages} from './storage.js';
 import {loadWorkspace,commitWorkspace} from './workspace-db.js';
 import {deviceHeaders} from './device.js';
+import {splitLegacyGroups} from '../shared/groups.js';
 
 export const newID=()=>crypto.getRandomValues(new Uint32Array(1))[0]*1048576+Math.floor(Math.random()*1048575)+1;
 const sameContent=(a,b)=>['t','title','body','g','p','date','time','done','next','no','createdAt','updatedAt'].every(k=>a[k]===b[k]);
@@ -73,7 +74,7 @@ export async function connect(items,render,groups,settleInput=()=>{}){
   async function upload(id,force=false){
     await localTail;if(localFault)throw Error('本机未保存');
     const x=byId.get(id);if(!x||!dirty.has(id)||(!force&&due.get(id)>Date.now()))return;
-    if(x.g&&!groups.includes(x.g)){x.g='';await store({put:[row(x)]})}
+    if(x.g&&!groups[x.t==='TODO'?'todo':'note'].includes(x.g)){x.g='';await store({put:[row(x)]})}
     const copy={...x,rev:revs[id]||0};await pushImages(copy.body,assets);
     // An image transfer or disk write can overlap further typing. Do not send until the new pause.
     if(!sameContent(copy,x))return;
@@ -116,7 +117,10 @@ export async function connect(items,render,groups,settleInput=()=>{}){
     }
     for(const id of removed)if(byId.has(id)&&!dirty.has(id)){forget(id);remove.push(id);changed.add(id)}
     const newGroups=page.groups!==undefined&&JSON.stringify(page.groups)!==JSON.stringify(groups);
-    if(newGroups)groups.splice(0,groups.length,...page.groups);
+    if(newGroups){
+      if(Array.isArray(page.groups.todo))groups.todo.splice(0,groups.todo.length,...page.groups.todo);
+      if(Array.isArray(page.groups.note))groups.note.splice(0,groups.note.length,...page.groups.note);
+    }
     const write=cursor!==page.cursor||put.length||remove.length||page.groups!==undefined
       ?store({cursor:page.cursor,put,remove,...(page.groups!==undefined?{groups:page.groups}:{})}):localTail;
     if(changed.size)updateList();if(changed.size||newGroups)render(changed);
@@ -168,7 +172,11 @@ export async function connect(items,render,groups,settleInput=()=>{}){
   const adopt=()=>{accessGeneration++;return requestPull()};
   async function start(){
     const data=await loadWorkspace();revs=data.revs;cursor=data.cursor;
-    if(data.groups)groups.splice(0,groups.length,...data.groups);
+    if(data.groups){
+      const sets=Array.isArray(data.groups)?splitLegacyGroups(data.groups,data.items):data.groups;
+      if(Array.isArray(sets.todo))groups.todo.splice(0,groups.todo.length,...sets.todo);
+      if(Array.isArray(sets.note))groups.note.splice(0,groups.note.length,...sets.note);
+    }
     for(const x of data.items)byId.set(x.id,x);for(const id of data.dirty)dirty.add(id);updateList();
     ready=true;render();for(const hook of readyHooks)hook();readyHooks.length=0;
     window.addEventListener('offline',offline);window.addEventListener('online',online);

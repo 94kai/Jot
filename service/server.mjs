@@ -1,4 +1,4 @@
-import {defaultGroups,validGroup} from '../shared/groups.js';
+import {defaultGroups,validGroup,splitLegacyGroups} from '../shared/groups.js';
 import {startReminders} from './reminders.mjs';
 import http from 'node:http';
 import https from 'node:https';
@@ -125,7 +125,16 @@ function trashNotes(){
 }
 const all=()=>fs.readdirSync(notes).filter(f=>/^\d+\.md$/.test(f)).map(f=>read(f.slice(0,-3)));
 const catalogFile=path.join(root,'groups.json');
-const catalog=()=>fs.existsSync(catalogFile)?JSON.parse(fs.readFileSync(catalogFile,'utf8')):[...defaultGroups];
+const defaultCatalog=()=>({todo:[...defaultGroups],note:[...defaultGroups]});
+function migrateCatalog(){
+  if(!fs.existsSync(catalogFile))return;
+  const data=JSON.parse(fs.readFileSync(catalogFile,'utf8'));
+  if(!Array.isArray(data))return;
+  atomic(catalogFile,JSON.stringify(splitLegacyGroups(data,all())));
+  console.log('分组已拆分为待办、笔记两套');
+}
+migrateCatalog();
+const catalog=()=>fs.existsSync(catalogFile)?JSON.parse(fs.readFileSync(catalogFile,'utf8')):defaultCatalog();
 
 // A log entry identifies a changed note (or null for the group catalog), not a
 // historical body. On restart, the new epoch makes all previous cursors expire.
@@ -179,13 +188,15 @@ try{
   }
   if(url==='/api/groups'){
     if(req.method==='GET')return send(200,catalog());
-    if(req.method==='POST'){let op,name;try{({op,name}=JSON.parse(await bytes(req,1024)))}catch{fail(400,'无效请求')}
-      if(!validGroup(name)||!['add','delete'].includes(op))fail(400,'分组名称无效或与系统入口重名');
-      const list=catalog();if(op==='add'){if(list.includes(name))fail(409,'分组已存在');list.push(name)}else{
-        if(!list.includes(name))fail(404,'分组不存在');
-        for(const x of all().filter(it=>it.g===name)){const {body,...meta}=x;meta.g='';meta.rev++;meta.updatedAt=new Date().toISOString();writeNote(meta,body,x);logChange(meta.id);audit('ungroup',meta.id,meta.rev)}
-        list.splice(list.indexOf(name),1)
-      }atomic(catalogFile,JSON.stringify(list));logChange(null);return send(200,list)
+    if(req.method==='POST'){let op,name,type;try{({op,name,type}=JSON.parse(await bytes(req,1024)))}catch{fail(400,'无效请求')}
+      if(!validGroup(name)||!['add','delete'].includes(op)||!['todo','note'].includes(type))fail(400,'分组名称或类型无效');
+      const sets=catalog();
+      if(op==='add'){if(sets[type].includes(name))fail(409,'分组已存在');sets[type].push(name)}else{
+        if(!sets[type].includes(name))fail(404,'分组不存在');
+        const itemType=type==='todo'?'TODO':'笔记';
+        for(const x of all().filter(it=>it.t===itemType&&it.g===name)){const {body,...meta}=x;meta.g='';meta.rev++;meta.updatedAt=new Date().toISOString();writeNote(meta,body,x);logChange(meta.id);audit('ungroup',meta.id,meta.rev)}
+        sets[type].splice(sets[type].indexOf(name),1)
+      }atomic(catalogFile,JSON.stringify(sets));logChange(null);return send(200,sets)
     }
   }
   if(url==='/api/items'&&req.method==='GET')return send(200,all());
@@ -199,7 +210,7 @@ try{
       const {body,...meta}=readFile(file);
       fs.renameSync(file,notePath(id));logChange(id);
       // A group may have been removed while the note sat in the trash.
-      if(meta.g&&!catalog().includes(meta.g)){meta.g='';meta.rev++;meta.updatedAt=new Date().toISOString();writeNote(meta,body,null)}
+      if(meta.g&&!catalog()[meta.t==='TODO'?'todo':'note'].includes(meta.g)){meta.g='';meta.rev++;meta.updatedAt=new Date().toISOString();writeNote(meta,body,null)}
       flushDir(trash);flushDir(notes);flushDir(root);audit('restore',id,meta.rev);return send(200,{...meta,body})}
     if(req.method==='DELETE'){fs.unlinkSync(file);flushDir(trash);flushDir(root);audit('purge',id);return send(200,{ok:true})}
     fail(404,'未找到资源');
@@ -221,7 +232,8 @@ try{
     const id=Number(match[1]);let x;try{x=JSON.parse(await bytes(req,4*1024*1024))}catch(e){if(e.code===413)throw e;fail(400,'JSON 格式错误')}
     if(x&&typeof x.time!=='string')x.time='';
     if(x&&x.date&&!x.time)x.time='09:00';
-    if(!x||!Number.isSafeInteger(id)||x.id!==id||!Number.isInteger(x.rev)||!['TODO','笔记'].includes(x.t)||!['','中','高','低'].includes(x.p)||(x.g!==''&&!catalog().includes(x.g))||typeof x.title!=='string'||typeof x.body!=='string'||!['done','next'].every(k=>typeof x[k]==='boolean')||!Number.isFinite(x.no)||typeof x.date!=='string'||!/^$|^\d{4}-\d{2}-\d{2}$/.test(x.date)||!/^$|^([01]\d|2[0-3]):[0-5]\d$/.test(x.time))fail(400,'条目格式错误');
+    const sets=catalog();
+    if(!x||!Number.isSafeInteger(id)||x.id!==id||!Number.isInteger(x.rev)||!['TODO','笔记'].includes(x.t)||!['','中','高','低'].includes(x.p)||(x.g!==''&&!sets[x.t==='TODO'?'todo':'note'].includes(x.g))||typeof x.title!=='string'||typeof x.body!=='string'||!['done','next'].every(k=>typeof x[k]==='boolean')||!Number.isFinite(x.no)||typeof x.date!=='string'||!/^$|^\d{4}-\d{2}-\d{2}$/.test(x.date)||!/^$|^([01]\d|2[0-3]):[0-5]\d$/.test(x.time))fail(400,'条目格式错误');
     const prev=fs.existsSync(notePath(id))?read(id):null;
     if((prev?.rev??0)!==x.rev||(!prev&&fs.existsSync(trashPath(id))))return send(409,{current:prev});
     if(x.next&&(x.done||x.t!=='TODO'||all().filter(y=>y.next&&y.id!==id).length>=3))fail(422,'接下来最多三条未完成待办');

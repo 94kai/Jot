@@ -1,16 +1,18 @@
 import { mediaGaps } from './media-gaps.js';
 import {taskInputRule,taskItemView} from './task-list.js';
-import { selectionFormatting } from "./selection-format.js";
+import { selectionFormatting, linkMarkView } from "./selection-format.js";
+import { blockHandlePlugin } from './block-handle.js';
 import { Editor, rootCtx, defaultValueCtx, editorViewCtx, serializerCtx, editorViewOptionsCtx } from '@milkdown/kit/core';
 import { commonmark } from '@milkdown/kit/preset/commonmark';
 import { gfm } from '@milkdown/kit/preset/gfm';
 import { history } from '@milkdown/kit/plugin/history';
-import { Plugin, Selection } from '@milkdown/kit/prose/state';
+import { Plugin, Selection, TextSelection } from '@milkdown/kit/prose/state';
 import { TableView, goToNextCell, addRowAfter, addColumnAfter, deleteColumn, deleteRow, isInTable } from '@milkdown/kit/prose/tables';
 import { $inputRule, $prose } from '@milkdown/kit/utils';
 
 import {asset} from './storage.js';
-function makeTable(v,grid,slash=false){const {schema,selection}=v.state,n=schema.nodes,cell=(type,s)=>type.create(null,n.paragraph.create(null,s?schema.text(s):null));const rows=grid.map((row,i)=>{const hr=i===0;return n[hr?'table_header_row':'table_row'].create(null,row.map(s=>cell(n[hr?'table_header':'table_cell'],s)))});const tr=v.state.tr,from=slash?selection.$from.start():selection.from;if(slash)tr.delete(from,selection.to);tr.replaceSelectionWith(n.table.create(null,rows));const sel=Selection.findFrom(tr.doc.resolve(from),1,true);if(sel)tr.setSelection(sel);v.dispatch(tr.scrollIntoView());v.focus()}
+function makeTableNode(schema,grid){const n=schema.nodes,cell=(type,s)=>type.create(null,n.paragraph.create(null,s?schema.text(s):null));const rows=grid.map((row,i)=>{const hr=i===0;return n[hr?'table_header_row':'table_row'].create(null,row.map(s=>cell(n[hr?'table_header':'table_cell'],s)))});return n.table.create(null,rows)}
+function makeTable(v,grid,slash=false){const {schema,selection}=v.state,tr=v.state.tr,from=slash?selection.$from.start():selection.from;if(slash)tr.delete(from,selection.to);tr.replaceSelectionWith(makeTableNode(schema,grid));const sel=Selection.findFrom(tr.doc.resolve(from),1,true);if(sel)tr.setSelection(sel);v.dispatch(tr.scrollIntoView());v.focus()}
 const empty=()=>Array.from({length:3},()=>['','','']);
 function commandLink(view,event){
   if(event.button!==0||!event.metaKey||event.ctrlKey||event.altKey||event.shiftKey)return null;
@@ -31,6 +33,8 @@ const linkEvents={
 };
 export async function mountEditor(root,initial,poster,changed,notify,{readOnly=false,canWrite=()=>true}={}){let alive=true,view;
   const editable=()=>!readOnly&&canWrite();
+  function insertTableAt(pos){const {schema,doc}=view.state,node=doc.nodeAt(pos);if(!node||node.type.name!=='paragraph')return;view.dispatch(view.state.tr.replaceWith(pos,pos+node.nodeSize,makeTableNode(schema,empty())).scrollIntoView());view.focus()}
+  const handle=$prose(()=>blockHandlePlugin({editable,insertTable:insertTableAt}));
   async function image(file){try{if(!editable()||!file.type.startsWith('image/'))return;const key='assets/'+crypto.randomUUID()+'.'+(file.type.split('/')[1].replace(/[^a-z0-9]/gi,'')||'img');await asset(key,file);if(!alive||!root.isConnected||!editable())return;view.dispatch(view.state.tr.replaceSelectionWith(view.state.schema.nodes.image.create({src:key,alt:file.name||'截图'})));view.focus()}catch(err){notify('图片未能保存：'+(err.message||'请检查浏览器存储空间'))}}
   function picture(node, editorView, getPos){const dom=document.createElement('span'),img=new Image(),copy=document.createElement('button');dom.className='picnode';dom.contentEditable='false';img.alt=node.attrs.alt||'图片';copy.textContent='复制图片';copy.type='button';const bar=document.createElement('span'),size=document.createElement('select');
     bar.className='pictools';size.setAttribute('aria-label','图片显示宽度');size.title='相对于正文宽度';
@@ -67,7 +71,7 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
     return false;
   }
   const bridge=$prose(ctx=>new Plugin({props:{handleDOMEvents:linkEvents},filterTransaction:tr=>!tr.docChanged||editable(),view:()=>({update(v,prev){if(!root.isConnected)return;if(prev.doc!==v.state.doc)changed(ctx.get(serializerCtx)(v.state.doc));const active=isInTable(v.state);root.parentElement.querySelectorAll('[data-action="row"],[data-action="col"],[data-action^="del"]').forEach(b=>b.hidden=!active)}})}));
-  const editor=Editor.make().config(ctx=>{ctx.set(rootCtx,root);ctx.set(defaultValueCtx,initial);ctx.update(editorViewOptionsCtx,opt=>({...opt,editable,attributes:{'aria-label':readOnly?'正文预览（只读）':'Markdown 正文',role:readOnly?'article':'textbox','aria-multiline':'true',spellcheck:'false'},nodeViews:{image:picture,list_item:taskItemView,table:node=>new TableView(node,matchMedia('(max-width:820px)').matches?80:144)},handleKeyDown:key,handlePaste(v,e){if(!editable()||v.state.selection.$from.parent.type.spec.code)return false;let cd=e.clipboardData,f=Array.from(cd?.files||[]).find(f=>f.type.startsWith('image/'));if(f){image(f);return true}let t=cd?.getData('text/plain');if(t?.includes('\t')&&!isInTable(v.state)){let rows=t.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(r=>r.split('\t')),width=Math.max(...rows.map(r=>r.length));makeTable(v,rows.map(r=>Array.from({length:width},(_,i)=>r[i]||'')));return true}return false}}))}).use(commonmark).use(gfm).use($inputRule(()=>taskInputRule)).use(mediaGaps).use(selectionFormatting).use(history).use(bridge);
+  const editor=Editor.make().config(ctx=>{ctx.set(rootCtx,root);ctx.set(defaultValueCtx,initial);ctx.update(editorViewOptionsCtx,opt=>({...opt,editable,attributes:{'aria-label':readOnly?'正文预览（只读）':'Markdown 正文',role:readOnly?'article':'textbox','aria-multiline':'true',spellcheck:'false'},nodeViews:{image:picture,list_item:taskItemView,table:node=>new TableView(node,matchMedia('(max-width:820px)').matches?80:144)},markViews:{link:linkMarkView},handleKeyDown:key,handlePaste(v,e){if(!editable()||v.state.selection.$from.parent.type.spec.code)return false;let cd=e.clipboardData,f=Array.from(cd?.files||[]).find(f=>f.type.startsWith('image/'));if(f){image(f);return true}let t=cd?.getData('text/plain');if(t?.includes('\t')&&!isInTable(v.state)){let rows=t.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(r=>r.split('\t')),width=Math.max(...rows.map(r=>r.length));makeTable(v,rows.map(r=>Array.from({length:width},(_,i)=>r[i]||'')));return true}return false}}))}).use(commonmark).use(gfm).use($inputRule(()=>taskInputRule)).use(mediaGaps).use(selectionFormatting).use(history).use(handle).use(bridge);
   await editor.create();editor.action(ctx=>view=ctx.get(editorViewCtx));return {image,
     refreshAccess(){if(view.editable!==editable()){view.setProps({editable});for(const box of root.querySelectorAll('.body-task-toggle input'))box.disabled=!view.editable}},
     flush(){view.domObserver.flush()},

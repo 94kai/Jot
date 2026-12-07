@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 def main():
     cli = argparse.ArgumentParser(description='Jot 待办、笔记与全文检索；输出 JSON')
     cmds = cli.add_subparsers(dest='cmd', required=True)
-    cmds.add_parser('groups', help='列出已有分组')
+    cmds.add_parser('groups', help='列出待办和笔记的分组')
     for cmd in ('todos', 'search'):
         p = cmds.add_parser(cmd)
         if cmd == 'search':
