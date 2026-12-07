@@ -2,6 +2,7 @@ import { mediaGaps } from './media-gaps.js';
 import {taskInputRule,taskItemView} from './task-list.js';
 import { selectionFormatting, linkMarkView } from "./selection-format.js";
 import { blockHandlePlugin } from './block-handle.js';
+import { customView, customViewNodeView, insertCustomView, insertCustomViewAt } from './custom-view.js';
 import { Editor, rootCtx, defaultValueCtx, editorViewCtx, serializerCtx, editorViewOptionsCtx } from '@milkdown/kit/core';
 import { commonmark } from '@milkdown/kit/preset/commonmark';
 import { gfm } from '@milkdown/kit/preset/gfm';
@@ -34,7 +35,7 @@ const linkEvents={
 export async function mountEditor(root,initial,poster,changed,notify,{readOnly=false,canWrite=()=>true}={}){let alive=true,view;
   const editable=()=>!readOnly&&canWrite();
   function insertTableAt(pos){const {schema,doc}=view.state,node=doc.nodeAt(pos);if(!node||node.type.name!=='paragraph')return;view.dispatch(view.state.tr.replaceWith(pos,pos+node.nodeSize,makeTableNode(schema,empty())).scrollIntoView());view.focus()}
-  const handle=$prose(()=>blockHandlePlugin({editable,insertTable:insertTableAt}));
+  const handle=$prose(()=>blockHandlePlugin({editable,insertTable:insertTableAt,insertView:pos=>insertCustomViewAt(view,pos)}));
   async function image(file){try{if(!editable()||!file.type.startsWith('image/'))return;const key='assets/'+crypto.randomUUID()+'.'+(file.type.split('/')[1].replace(/[^a-z0-9]/gi,'')||'img');await asset(key,file);if(!alive||!root.isConnected||!editable())return;view.dispatch(view.state.tr.replaceSelectionWith(view.state.schema.nodes.image.create({src:key,alt:file.name||'截图'})));view.focus()}catch(err){notify('图片未能保存：'+(err.message||'请检查浏览器存储空间'))}}
   function picture(node, editorView, getPos){const dom=document.createElement('span'),img=new Image(),copy=document.createElement('button');dom.className='picnode';dom.contentEditable='false';img.alt=node.attrs.alt||'图片';copy.textContent='复制图片';copy.type='button';const bar=document.createElement('span'),size=document.createElement('select');
     bar.className='pictools';size.setAttribute('aria-label','图片显示宽度');size.title='相对于正文宽度';
@@ -60,8 +61,10 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
     if(e.key==='Enter'&&s.empty&&$from.parent.type===schema.nodes.paragraph&&$from.parentOffset===$from.parent.content.size){
       const text=$from.parent.textContent;
       if(/^\/(table|表格)$/i.test(text)){makeTable(v,empty(),true);return true}
+      if(/^\/(view|视图)$/i.test(text))return insertCustomView(v);
       const fence=!e.shiftKey&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&/^```([\w+#.-]*)$/.exec(text);
       if(fence&&text.length===$from.parentOffset){
+        if(fence[1].toLowerCase()==='view')return insertCustomView(v);
         const start=$from.start(),code=schema.nodes.code_block;
         const tr=v.state.tr.delete(start,$from.pos).setBlockType(start,start,code,{language:fence[1]});
         if(tr.doc.resolve(start).parent.type===code){v.dispatch(tr.scrollIntoView());return true}
@@ -71,7 +74,7 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
     return false;
   }
   const bridge=$prose(ctx=>new Plugin({props:{handleDOMEvents:linkEvents},filterTransaction:tr=>!tr.docChanged||editable(),view:()=>({update(v,prev){if(!root.isConnected)return;if(prev.doc!==v.state.doc)changed(ctx.get(serializerCtx)(v.state.doc));const active=isInTable(v.state);root.parentElement.querySelectorAll('[data-action="row"],[data-action="col"],[data-action^="del"]').forEach(b=>b.hidden=!active)}})}));
-  const editor=Editor.make().config(ctx=>{ctx.set(rootCtx,root);ctx.set(defaultValueCtx,initial);ctx.update(editorViewOptionsCtx,opt=>({...opt,editable,attributes:{'aria-label':readOnly?'正文预览（只读）':'Markdown 正文',role:readOnly?'article':'textbox','aria-multiline':'true',spellcheck:'false'},nodeViews:{image:picture,list_item:taskItemView,table:node=>new TableView(node,matchMedia('(max-width:820px)').matches?80:144)},markViews:{link:linkMarkView},handleKeyDown:key,handlePaste(v,e){if(!editable()||v.state.selection.$from.parent.type.spec.code)return false;let cd=e.clipboardData,f=Array.from(cd?.files||[]).find(f=>f.type.startsWith('image/'));if(f){image(f);return true}let t=cd?.getData('text/plain');if(t?.includes('\t')&&!isInTable(v.state)){let rows=t.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(r=>r.split('\t')),width=Math.max(...rows.map(r=>r.length));makeTable(v,rows.map(r=>Array.from({length:width},(_,i)=>r[i]||'')));return true}return false}}))}).use(commonmark).use(gfm).use($inputRule(()=>taskInputRule)).use(mediaGaps).use(selectionFormatting).use(history).use(handle).use(bridge);
+  const editor=Editor.make().config(ctx=>{ctx.set(rootCtx,root);ctx.set(defaultValueCtx,initial);ctx.update(editorViewOptionsCtx,opt=>({...opt,editable,attributes:{'aria-label':readOnly?'正文预览（只读）':'Markdown 正文',role:readOnly?'article':'textbox','aria-multiline':'true',spellcheck:'false'},nodeViews:{image:picture,list_item:taskItemView,table:node=>new TableView(node,matchMedia('(max-width:820px)').matches?80:144),custom_view:customViewNodeView},markViews:{link:linkMarkView},handleKeyDown:key,handlePaste(v,e){if(!editable()||v.state.selection.$from.parent.type.spec.code)return false;let cd=e.clipboardData,f=Array.from(cd?.files||[]).find(f=>f.type.startsWith('image/'));if(f){image(f);return true}let t=cd?.getData('text/plain');if(t?.includes('\t')&&!isInTable(v.state)){let rows=t.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(r=>r.split('\t')),width=Math.max(...rows.map(r=>r.length));makeTable(v,rows.map(r=>Array.from({length:width},(_,i)=>r[i]||'')));return true}return false}}))}).use(commonmark).use(gfm).use(customView).use($inputRule(()=>taskInputRule)).use(mediaGaps).use(selectionFormatting).use(history).use(handle).use(bridge);
   await editor.create();editor.action(ctx=>view=ctx.get(editorViewCtx));return {image,
     refreshAccess(){if(view.editable!==editable()){view.setProps({editable});for(const box of root.querySelectorAll('.body-task-toggle input'))box.disabled=!view.editable}},
     flush(){view.domObserver.flush()},
