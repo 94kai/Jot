@@ -38,24 +38,65 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
   function insertTableAt(pos){const {schema,doc}=view.state,node=doc.nodeAt(pos);if(!node||node.type.name!=='paragraph')return;view.dispatch(view.state.tr.replaceWith(pos,pos+node.nodeSize,makeTableNode(schema,empty())).scrollIntoView());view.focus()}
   const handle=$prose(()=>blockHandlePlugin({editable,insertTable:insertTableAt,insertView:pos=>insertCustomViewAt(view,pos)}));
   async function image(file){try{if(!editable()||!file.type.startsWith('image/'))return;const key='assets/'+crypto.randomUUID()+'.'+(file.type.split('/')[1].replace(/[^a-z0-9]/gi,'')||'img');await asset(key,file);if(!alive||!root.isConnected||!editable())return;view.dispatch(view.state.tr.replaceSelectionWith(view.state.schema.nodes.image.create({src:key,alt:file.name||'截图'})));view.focus()}catch(err){notify('图片未能保存：'+(err.message||'请检查浏览器存储空间'))}}
-  function picture(node, editorView, getPos){const dom=document.createElement('span'),img=new Image(),copy=document.createElement('button');dom.className='picnode';dom.contentEditable='false';img.alt=node.attrs.alt||'图片';copy.textContent='复制图片';copy.type='button';const bar=document.createElement('span'),size=document.createElement('select');
-    bar.className='pictools';size.setAttribute('aria-label','图片显示宽度');size.title='相对于正文宽度';
-    const marker=/(?:^| )\[jot-width:(25|50|75|100)%\]$/;
-    const width=node.attrs.title.match(marker)?.[1]||'';
-    for(const w of ['','25','50','75','100'])size.add(new Option(w?w+'%':'自动宽度',w));
-    function displayWidth(w){size.value=w;dom.style.width=w?w+'%':'';dom.classList.toggle('sized',Boolean(w))}
+  function picture(node, editorView, getPos){const dom=document.createElement('span'),img=new Image(),copy=document.createElement('button'),grip=document.createElement('span');dom.className='picnode';dom.contentEditable='false';img.alt=node.attrs.alt||'图片';copy.type='button';copy.className='piccopy';copy.title=copy.ariaLabel='复制图片';copy.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 5.5A2.5 2.5 0 0 0 12.5 3H6.5A2.5 2.5 0 0 0 4 5.5v6A2.5 2.5 0 0 0 6.5 14"/></svg>';
+    const marker=/(?:^| )\[jot-width:(\d{1,3})%\]$/;
+    const marked=node.attrs.title.match(marker)?.[1]||'';
+    const width=marked?String(Math.min(100,Math.max(10,Number(marked)))):'';
+    function displayWidth(w){dom.style.width=w?w+'%':'';dom.classList.toggle('sized',Boolean(w))}
     displayWidth(width);
-    img.tabIndex=0;img.setAttribute('role','button');img.setAttribute('aria-label',(img.alt||'图片')+'，显示图片工具');
+    grip.className='picresize';grip.title='拖动调整大小，双击恢复原尺寸';
+    img.tabIndex=0;img.setAttribute('aria-label',(img.alt||'图片')+'，选中后可拖动缩放，⌘C 复制');
     img.onclick=()=>img.focus({preventScroll:true});
-    img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();size.focus()}};
+    img.onkeydown=e=>{
+      if((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='c'){e.preventDefault();e.stopPropagation();void copyImage()}
+    };
     // A click on a non-focusable surface must also dismiss the tools.
     const outside=e=>{const active=document.activeElement;if(dom.contains(active)&&!dom.contains(e.target))active.blur()};
     dom.addEventListener('focusin',()=>document.addEventListener('pointerdown',outside,true));
     dom.addEventListener('focusout',e=>{if(!dom.contains(e.relatedTarget))document.removeEventListener('pointerdown',outside,true)});
-    size.disabled=!editable();size.onchange=()=>{const pos=getPos();if(!editable()||typeof pos!=='number')return;const attrs=editorView.state.doc.nodeAt(pos)?.attrs;if(!attrs)return;
-      const original=attrs.title.replace(marker,'');const title=[original,size.value&&'[jot-width:'+size.value+'%]'].filter(Boolean).join(' ');
-      editorView.dispatch(editorView.state.tr.setNodeMarkup(pos,null,{...attrs,title}));};
-    if(!readOnly)bar.append(size);bar.append(copy);dom.append(img,bar);let revoked=false,url;const src=node.attrs.src;if(src==='paper-walk.png')img.src=poster;else if(src.startsWith('assets/'))asset(src).then(f=>{if(f&&!revoked)img.src=url=URL.createObjectURL(f)}).catch(()=>notify('无法读取本机图片'));else if(/^https?:\/\//i.test(src)){img.crossOrigin='anonymous';img.src=src}copy.onmousedown=e=>e.preventDefault();copy.onclick=async()=>{try{const bitmap=(async()=>{await img.decode();const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;c.getContext('2d').drawImage(img,0,0);return new Promise((ok,no)=>c.toBlob(b=>b?ok(b):no(),'image/png'))})();await navigator.clipboard.write([new ClipboardItem({'image/png':bitmap})]);notify('图片已复制')}catch{notify('无法访问剪贴板，请用系统的复制图片操作')}};return {dom,update(next){if(next.type!==node.type||next.attrs.src!==src||next.attrs.alt!==node.attrs.alt)return false;displayWidth(next.attrs.title.match(marker)?.[1]||'');return true},stopEvent:e=>bar.contains(e.target)||e.target===img,destroy(){document.removeEventListener('pointerdown',outside,true);revoked=true;if(url)URL.revokeObjectURL(url)}}}
+    function saveWidth(value){
+      const pos=getPos();if(!editable()||typeof pos!=='number')return false;
+      const attrs=editorView.state.doc.nodeAt(pos)?.attrs;if(!attrs)return false;
+      const title=[attrs.title.replace(marker,'').trim(),value&&`[jot-width:${value}%]`].filter(Boolean).join(' ');
+      if(title!==attrs.title)editorView.dispatch(editorView.state.tr.setNodeMarkup(pos,null,{...attrs,title}));
+      return true;
+    }
+    // Drag the corner grip to scale proportionally. Only the DOM follows the
+    // pointer; the document changes once on release, as the same marker.
+    let stopDrag=null;
+    grip.addEventListener('mousedown',e=>e.preventDefault());
+    grip.addEventListener('pointerdown',e=>{
+      if(e.button!==0||!editable())return;
+      e.preventDefault();e.stopPropagation();
+      const block=dom.closest('p')||dom.parentElement,limit=Math.max(1,block.clientWidth);
+      const startX=e.clientX,startW=dom.getBoundingClientRect().width,id=e.pointerId;
+      let moved=false;
+      const targetWidth=ev=>Math.max(40,Math.min(limit,startW+ev.clientX-startX));
+      const move=ev=>{
+        if(ev.pointerId!==id)return;
+        moved=true;dom.classList.add('sized');dom.style.width=targetWidth(ev)+'px';
+      };
+      const end=ev=>{
+        if(ev.pointerId!==id)return;
+        stopDrag?.();stopDrag=null;
+        if(!moved){displayWidth(width);return}
+        const percent=Math.min(100,Math.max(10,Math.round(dom.getBoundingClientRect().width/limit*100)));
+        displayWidth(String(percent));saveWidth(String(percent));
+      };
+      stopDrag=()=>{document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',end);document.removeEventListener('pointercancel',end)};
+      document.addEventListener('pointermove',move);document.addEventListener('pointerup',end);document.addEventListener('pointercancel',end);
+    });
+    grip.addEventListener('dblclick',()=>{if(editable()){displayWidth('');saveWidth('')}});
+    dom.append(img,copy);if(!readOnly)dom.append(grip);let revoked=false,url;const src=node.attrs.src;if(src==='paper-walk.png')img.src=poster;else if(src.startsWith('assets/'))asset(src).then(f=>{if(f&&!revoked)img.src=url=URL.createObjectURL(f)}).catch(()=>notify('无法读取本机图片'));else if(/^https?:\/\//i.test(src)){img.crossOrigin='anonymous';img.src=src}
+    copy.onmousedown=e=>e.preventDefault();
+    function copyImage(){
+      try{
+        const bitmap=(async()=>{await img.decode();const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;c.getContext('2d').drawImage(img,0,0);return new Promise((ok,no)=>c.toBlob(b=>b?ok(b):no(),'image/png'))})();
+        return navigator.clipboard.write([new ClipboardItem({'image/png':bitmap})]).then(()=>notify('图片已复制'),()=>notify('无法访问剪贴板，请用系统的复制图片操作'));
+      }catch{notify('无法访问剪贴板，请用系统的复制图片操作')}
+    }
+    copy.onclick=()=>void copyImage();
+    return {dom,update(next){if(next.type!==node.type||next.attrs.src!==src||next.attrs.alt!==node.attrs.alt)return false;displayWidth(next.attrs.title.match(marker)?.[1]||'');return true},stopEvent:e=>copy.contains(e.target)||e.target===img||e.target===grip,destroy(){document.removeEventListener('pointerdown',outside,true);stopDrag?.();stopDrag=null;revoked=true;if(url)URL.revokeObjectURL(url)}}}
   function key(v,e){
     if(!editable()||e.isComposing||v.composing||e.keyCode===229)return false;
     const {selection:s,schema}=v.state,{$from}=s;

@@ -276,7 +276,6 @@ const writeControls='[data-check],[data-groups],[data-add-item],[data-move],[dat
 function applyAccess(){
   const locked=!canEdit();for(const el of document.querySelectorAll(writeControls+',.manage-groups input,.manage-groups button:not(.close)'))el.disabled=locked;
   const title=$('.titlefield');if(title)title.readOnly=!canWrite('title');
-  for(const el of document.querySelectorAll('#writer .pictools select'))el.disabled=!canWrite('body');
   writer?.refreshAccess();updateComposer();
   document.querySelector('.source-dialog')?.dispatchEvent(new Event('accesschange'));
 }
