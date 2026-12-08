@@ -127,3 +127,22 @@ body>.sync-state{position:fixed;z-index:10;right:calc(16px + env(safe-area-inset
 @media(width>600px){.app[data-focus=true]{grid-template-columns:minmax(0,1fr)}.app[data-focus=true] .side,.app[data-focus=true] .list{display:none}}
 .focus-toggle[aria-pressed=true]{background:var(--wash);color:var(--green)}
 @media(width<600px){.focus-toggle{display:none}}
+.codeblock{position:relative;margin:1em 0;border:1px solid var(--line);border-radius:10px;background:var(--side)}
+.code-head{display:flex;align-items:center;gap:2px;min-height:26px;padding:2px 6px;border-bottom:1px solid var(--line);color:var(--faint);font:600 10.5px/1.6 ui-monospace,monospace;letter-spacing:.06em;user-select:none}
+.code-head button{display:grid;place-items:center;width:24px;height:22px;border-radius:6px;color:var(--mut);font-size:10px;line-height:1}
+.code-head button:hover{background:var(--wash);color:var(--deep)}
+.code-head button:disabled{opacity:.5;cursor:default}
+.code-toggle{font-size:12px;line-height:1}
+.code-lang{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.code-wrap{margin-left:auto}
+.code-wrap[aria-pressed=false]{color:var(--faint)}
+.code-wrap svg,.code-copy svg{width:13px;height:13px}
+.codeblock pre{margin:0;padding:11px 15px 12px;border:0;border-radius:0;background:transparent;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;scrollbar-width:none}
+.codeblock.no-wrap pre{white-space:pre;overflow-wrap:normal}
+.codeblock pre::-webkit-scrollbar{display:none}
+.codeblock.is-collapsed pre,.codeblock.is-collapsed .code-resize,.codeblock.is-collapsed::after{display:none}
+.codeblock.is-collapsed .code-head{border-bottom:0}
+.codeblock.is-clipped::after{content:'';position:absolute;left:1px;right:1px;bottom:1px;height:26px;background:linear-gradient(transparent,var(--side));border-radius:0 0 9px 9px;pointer-events:none}
+.code-resize{position:absolute;left:50%;bottom:-5px;transform:translateX(-50%);width:46px;height:10px;border-radius:6px;background:var(--line);opacity:0;cursor:ns-resize;touch-action:none;transition:opacity .15s;z-index:1}
+.code-resize::after{content:'';position:absolute;inset:-9px 0}
+.codeblock:hover .code-resize,.code-resize:active{opacity:.95}

@@ -99,6 +99,117 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
     }
     copy.onclick=()=>void copyImage();
     return {dom,update(next){if(next.type!==node.type||next.attrs.src!==src||next.attrs.alt!==node.attrs.alt)return false;displayWidth(next.attrs.title.match(marker)?.[1]||'');return true},stopEvent:e=>copy.contains(e.target)||e.target===img||e.target===grip,destroy(){document.removeEventListener('pointerdown',outside,true);stopDrag?.();stopDrag=null;revoked=true;if(url)URL.revokeObjectURL(url)}}}
+  // Code block height and collapse state ride in the fence info, glued to the
+  // language token so they survive the round trip without an extra schema:
+  // ```js[jot-h:280][jot-c]
+  const heightPattern=/\[jot-h:(\d{1,4})\]/;
+  const collapsedPattern=/\[jot-c\]/;
+  const noWrapPattern=/\[jot-nw\]/;
+  const codeHeight=language=>Number(heightPattern.exec(language||'')?.[1])||0;
+  const codeCollapsed=language=>collapsedPattern.test(language||'');
+  const codeNoWrap=language=>noWrapPattern.test(language||'');
+  const stripFlags=language=>(language||'').replace(/\[jot-h:\d{1,4}\]/g,'').replace(/\[jot-c\]/g,'').replace(/\[jot-nw\]/g,'').trim();
+  const buildLanguage=(language,height,collapsed,noWrap)=>stripFlags(language)+(height?`[jot-h:${Math.round(height)}]`:'')+(collapsed?'[jot-c]':'')+(noWrap?'[jot-nw]':'');
+  function codeBlock(node,editorView,getPos){
+    const wrap=document.createElement('div'),head=document.createElement('div'),toggle=document.createElement('button'),label=document.createElement('span'),nowrap=document.createElement('button'),copy=document.createElement('button'),pre=document.createElement('pre'),code=document.createElement('code'),grip=document.createElement('span');
+    wrap.className='codeblock';head.className='code-head';pre.append(code);wrap.append(head,pre);
+    toggle.type='button';toggle.className='code-toggle';
+    label.className='code-lang';
+    nowrap.type='button';nowrap.className='code-wrap';nowrap.setAttribute('aria-pressed','true');
+    nowrap.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 11h11a3.5 3.5 0 0 1 0 7h-3"/><path d="m9 15-3 3 3 3"/></svg>';
+    copy.type='button';copy.className='code-copy';copy.title=copy.ariaLabel='复制代码';
+    copy.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 5.5A2.5 2.5 0 0 0 12.5 3H6.5A2.5 2.5 0 0 0 4 5.5v6A2.5 2.5 0 0 0 6.5 14"/></svg>';
+    head.append(toggle,label,nowrap,copy);
+    grip.className='code-resize';grip.title='拖动调整高度，双击恢复自动';
+    wrap.append(grip);if(readOnly)grip.hidden=true;
+    const flags=language=>({height:codeHeight(language),collapsed:codeCollapsed(language),noWrap:codeNoWrap(language)});
+    let localCollapsed=null,localNoWrap=null;
+    function clipped(){
+      requestAnimationFrame(()=>{
+        if(!pre.isConnected)return;
+        wrap.classList.toggle('is-clipped',!wrap.classList.contains('is-collapsed')&&pre.scrollHeight>pre.clientHeight+2);
+      });
+    }
+    function sync(next){
+      const state=flags(next.attrs.language),language=stripFlags(next.attrs.language);
+      const collapsed=localCollapsed??state.collapsed,noWrap=localNoWrap??state.noWrap;
+      label.textContent=language;label.hidden=!language;
+      toggle.textContent=collapsed?'\u25B8':'\u25BE';
+      toggle.title=toggle.ariaLabel=collapsed?'展开代码':'收起代码';
+      toggle.setAttribute('aria-expanded',String(!collapsed));
+      pre.style.maxHeight=state.height?state.height+'px':'';
+      wrap.classList.toggle('is-collapsed',collapsed);
+      wrap.classList.toggle('no-wrap',noWrap);
+      nowrap.setAttribute('aria-pressed',String(!noWrap));
+      nowrap.title=nowrap.ariaLabel=noWrap?'开启自动换行':'关闭自动换行';
+      clipped();
+    }
+    sync(node);
+    function save(patch){
+      const pos=getPos(),current=typeof pos==='number'&&editorView.state.doc.nodeAt(pos);
+      if(!current||current.type.name!=='code_block'||!editable())return;
+      const next={...flags(current.attrs.language),...patch};
+      const language=buildLanguage(current.attrs.language,next.height,next.collapsed,next.noWrap);
+      if(language!==current.attrs.language)editorView.dispatch(editorView.state.tr.setNodeMarkup(pos,null,{...current.attrs,language}));
+    }
+    toggle.onmousedown=e=>e.preventDefault();
+    toggle.onclick=()=>{
+      const pos=getPos(),current=typeof pos==='number'&&editorView.state.doc.nodeAt(pos);
+      if(!current||current.type.name!=='code_block')return;
+      const collapsed=wrap.classList.contains('is-collapsed');
+      if(!editable()){localCollapsed=!collapsed;sync(current);return}
+      save({collapsed:!collapsed});
+      if(collapsed)return;
+      // Collapsing hides the body; keep the caret out of the hidden content.
+      const after=pos+current.nodeSize;
+      const next=Selection.findFrom(editorView.state.doc.resolve(after),1,true)||Selection.findFrom(editorView.state.doc.resolve(pos),-1,true);
+      if(next)editorView.dispatch(editorView.state.tr.setSelection(next));
+    };
+    nowrap.onmousedown=e=>e.preventDefault();
+    nowrap.onclick=()=>{
+      const pos=getPos(),current=typeof pos==='number'&&editorView.state.doc.nodeAt(pos);
+      if(!current||current.type.name!=='code_block')return;
+      const noWrap=wrap.classList.contains('no-wrap');
+      if(!editable()){localNoWrap=!noWrap;sync(current);return}
+      save({noWrap:!noWrap});
+    };
+    copy.onmousedown=e=>e.preventDefault();
+    copy.onclick=async()=>{
+      const pos=getPos(),current=typeof pos==='number'&&editorView.state.doc.nodeAt(pos);
+      if(!current||current.type.name!=='code_block')return;
+      try{await navigator.clipboard.writeText(current.textContent);notify('代码已复制')}catch{notify('无法访问剪贴板')}
+    };
+    let drag=null;
+    grip.addEventListener('pointerdown',e=>{
+      if(e.button!==0||!editable())return;
+      e.preventDefault();e.stopPropagation();
+      const startHeight=pre.getBoundingClientRect().height;
+      drag={id:e.pointerId,startY:e.clientY,startHeight,limit:Math.max(pre.scrollHeight,startHeight),next:null};
+      grip.setPointerCapture(e.pointerId);
+    });
+    grip.addEventListener('pointermove',e=>{
+      if(!drag||e.pointerId!==drag.id)return;
+      const next=Math.max(80,Math.min(drag.limit,drag.startHeight+e.clientY-drag.startY));
+      drag.next=next;pre.style.maxHeight=next+'px';
+    });
+    function settle(value){
+      const pos=getPos(),current=typeof pos==='number'&&editorView.state.doc.nodeAt(pos);
+      if(current&&current.type.name==='code_block')sync(current);
+      if(value!=null)save({height:value});
+    }
+    grip.addEventListener('pointerup',e=>{
+      if(!drag||e.pointerId!==drag.id)return;
+      const value=drag.next;drag=null;settle(value);
+    });
+    grip.addEventListener('pointercancel',()=>{if(drag){drag=null;settle(null)}});
+    grip.addEventListener('dblclick',e=>{e.preventDefault();save({height:0})});
+    const observer=new ResizeObserver(clipped);observer.observe(pre);observer.observe(code);
+    return {dom:wrap,contentDOM:code,
+      update(next){if(next.type.name!=='code_block')return false;sync(next);return true},
+      stopEvent:e=>head.contains(e.target)||grip.contains(e.target),
+      ignoreMutation:m=>!code.contains(m.target),
+      destroy(){observer.disconnect()}};
+  }
   function key(v,e){
     if(!editable()||e.isComposing||v.composing||e.keyCode===229)return false;
     const {selection:s,schema}=v.state,{$from}=s;
@@ -141,7 +252,7 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
   }
   let quiet=false;
   const bridge=$prose(ctx=>new Plugin({props:{handleDOMEvents:linkEvents},filterTransaction:tr=>!tr.docChanged||editable()||Boolean(tr.getMeta(WIDTH_META)),view:()=>({update(v,prev){if(!root.isConnected)return;if(prev.doc!==v.state.doc&&!quiet)changed(ctx.get(serializerCtx)(v.state.doc))}})}));
-  const editor=Editor.make().config(ctx=>{ctx.set(rootCtx,root);ctx.set(defaultValueCtx,initial);ctx.update(editorViewOptionsCtx,opt=>({...opt,editable,attributes:{'aria-label':readOnly?'正文预览（只读）':'Markdown 正文',role:readOnly?'article':'textbox','aria-multiline':'true',spellcheck:'false'},nodeViews:{image:picture,list_item:taskItemView,table:node=>new TableView(node,matchMedia('(max-width:820px)').matches?80:144),html:htmlView,custom_view:customViewNodeView},markViews:{link:linkMarkView},handleKeyDown:key,handlePaste(v,e){if(!editable()||v.state.selection.$from.parent.type.spec.code)return false;let cd=e.clipboardData,f=Array.from(cd?.files||[]).find(f=>f.type.startsWith('image/'));if(f){image(f);return true}let t=cd?.getData('text/plain');if(t?.includes('\t')&&!isInTable(v.state)){let rows=t.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(r=>r.split('\t')),width=Math.max(...rows.map(r=>r.length));makeTable(v,rows.map(r=>Array.from({length:width},(_,i)=>r[i]||'')));return true}return false}}))}).use(commonmark).use(gfm).use(customView).use($inputRule(()=>taskInputRule)).use(mediaGaps).use(selectionFormatting).use(history).use(handle).use(tableTools).use(tableWidths).use(bridge);
+  const editor=Editor.make().config(ctx=>{ctx.set(rootCtx,root);ctx.set(defaultValueCtx,initial);ctx.update(editorViewOptionsCtx,opt=>({...opt,editable,attributes:{'aria-label':readOnly?'正文预览（只读）':'Markdown 正文',role:readOnly?'article':'textbox','aria-multiline':'true',spellcheck:'false'},nodeViews:{image:picture,list_item:taskItemView,code_block:codeBlock,table:node=>new TableView(node,matchMedia('(max-width:820px)').matches?80:144),html:htmlView,custom_view:customViewNodeView},markViews:{link:linkMarkView},handleKeyDown:key,handlePaste(v,e){if(!editable()||v.state.selection.$from.parent.type.spec.code)return false;let cd=e.clipboardData,f=Array.from(cd?.files||[]).find(f=>f.type.startsWith('image/'));if(f){image(f);return true}let t=cd?.getData('text/plain');if(t?.includes('\t')&&!isInTable(v.state)){let rows=t.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(r=>r.split('\t')),width=Math.max(...rows.map(r=>r.length));makeTable(v,rows.map(r=>Array.from({length:width},(_,i)=>r[i]||'')));return true}return false}}))}).use(commonmark).use(gfm).use(customView).use($inputRule(()=>taskInputRule)).use(mediaGaps).use(selectionFormatting).use(history).use(handle).use(tableTools).use(tableWidths).use(bridge);
   await editor.create();editor.action(ctx=>view=ctx.get(editorViewCtx));
   quiet=true;try{applyTableWidths(view)}finally{quiet=false}
   return {image,
