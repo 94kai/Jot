@@ -66,3 +66,5 @@ sudo systemctl restart jot && sudo journalctl -u jot -f
 `GET /api/sync` 用于浏览器首次同步；后续请求 `GET /api/sync?since=<上次游标>`。响应含 `full`、`cursor`、`items`（完整条目）、`deleted`（已删除编号）。全量一定带 `groups`（`{todo:[],note:[]}`）；增量在分组有变化时带。游标只代表一个服务进程里的全库变更位置，与写入使用的单篇 `rev` 无关。客户端应在条目与本地游标一起保存成功后再使用新游标。`POST /api/groups` 传 `{op:'add'|'delete',type:'todo'|'note',name}`；删除只把该类型的条目移到未分组。条目的 `g` 必须属于对应类型的分组目录。
 
 `GET /api/items` 列出条目（含正文与 `rev`）；`PUT /api/items/<id>` 传完整记录及读取时的 `rev`，创建时传 `rev: 0`，成功返回新版本，冲突返回 409 和远端记录。条目的 `date` 是计划日期，`time` 是提醒时间（`HH:MM`）；设置日期但未给时间时按 `09:00` 保存。`GET /api/trash` 列出回收站条目（含 `deletedAt`、`expiresAt` 和正文）；`POST /api/trash/<id>/restore` 还原并返回条目；`DELETE /api/trash/<id>` 彻底删除。`PUT`/`GET /api/assets/<uuid>.<扩展>` 写入或读取图片。图片当前限制 20 MiB、条目请求 4 MiB；并非通用附件服务。所有数据接口均需认证。
+
+分享：`POST /api/items/<id>/share` 为条目创建（或取回）一条只读链接，记录写在数据目录的 `shares.json`；`GET` 返回 `{shared:false}` 或链接与访问记录；`DELETE` 立即失效。链接形如 `/s/<22 位随机串>`，无需认证，只暴露这一条，正文按最新内容实时读取；页面在 `/s/<id>`，正文图片走 `/s/<id>/assets/<文件>`。每次打开页面会记一条访问（时间、IP、User-Agent，最多保留 200 条），从条目的「更多操作 → 分享链接…」查看。

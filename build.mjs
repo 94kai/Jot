@@ -3,21 +3,27 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const root = new URL('./', import.meta.url);
-const [bundle, shell, styles, historyStyles, trashStyles] = await Promise.all([
-  build({
-    absWorkingDir: fileURLToPath(root),
-    entryPoints: ['src/app.js'],
-    bundle: true,
-    minify: true,
-    format: 'iife',
-    write: false,
-    target: 'es2022',
-  }),
+const options = {
+  absWorkingDir: fileURLToPath(root),
+  bundle: true,
+  minify: true,
+  format: 'iife',
+  write: false,
+  target: 'es2022',
+};
+const [bundle, shareBundle, shell, shareShell, styles, historyStyles, trashStyles] = await Promise.all([
+  build({ ...options, entryPoints: ['src/app.js'] }),
+  build({ ...options, entryPoints: ['src/share.js'] }),
   readFile(new URL('src/shell.html', root), 'utf8'),
+  readFile(new URL('src/share.html', root), 'utf8'),
   readFile(new URL('src/writer.css', root), 'utf8'),
   readFile(new URL('src/history.css', root), 'utf8'),
   readFile(new URL('src/trash.css', root), 'utf8'),
 ]);
-const script = bundle.outputFiles[0].text.replace(/<\/script/gi, () => '<\\/script');
+const inline = text => text.replace(/<\/script/gi, () => '<\\/script');
+const script = inline(bundle.outputFiles[0].text);
+const shareScript = inline(shareBundle.outputFiles[0].text);
+const shellStyle = shell.match(/<style>([\s\S]*?)<\/style>/)?.[1] || '';
 await mkdir(new URL('dist/', root), { recursive: true });
 await writeFile(new URL('dist/index.html', root), `${shell}<style>${styles}\n${historyStyles}\n${trashStyles}</style><script>${script}</script></html>`);
+await writeFile(new URL('dist/share.html', root), `${shareShell}<style>${shellStyle}\n${styles}</style><script>${shareScript}</script></html>`);

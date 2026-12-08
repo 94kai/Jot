@@ -18,6 +18,30 @@ const icon=fs.readFileSync(path.join(here,'icon.svg')),manifest=JSON.stringify({
 const sw=fs.readFileSync(path.join(here,'worker.js'),'utf8').replace('__VERSION__',createHash('sha256').update(page).update(icon).update(manifest).digest('hex').slice(0,16));
 const staticFiles=new Map([['/',['text/html; charset=utf-8',page]],['/app',['text/html; charset=utf-8',page]],['/sw.js',['text/javascript',sw]],['/manifest.webmanifest',['application/manifest+json',manifest]],['/icon.svg',['image/svg+xml',icon]]]);
 for(const n of [192,512])staticFiles.set(`/icon-${n}.png`,['image/png',fs.readFileSync(path.join(here,`icon-${n}.png`))]);
+const sharePageFile=path.join(here,'../dist/share.html');
+const sharePage=fs.existsSync(sharePageFile)?fs.readFileSync(sharePageFile,'utf8').replace('<html lang="zh-CN">','<html lang="zh-CN" data-jot-server>'):null;
+const sharesFile=path.join(root,'shares.json');
+let sharesCache=null;
+function shareStore(){
+  if(sharesCache)return sharesCache;
+  let data=null;
+  try{data=JSON.parse(fs.readFileSync(sharesFile,'utf8'))}catch{}
+  sharesCache=data&&typeof data==='object'&&!Array.isArray(data)?data:{};
+  return sharesCache;
+}
+const saveShares=()=>atomic(sharesFile,JSON.stringify(shareStore()));
+const shareFor=item=>{for(const [id,rec] of Object.entries(shareStore()))if(rec&&rec.item===item)return{id,rec};return null};
+const shareLink=(id,rec)=>({id,path:'/s/'+id,createdAt:rec.createdAt,visits:Array.isArray(rec.visits)?rec.visits:[]});
+function clientIp(req){
+  const forwarded=req.headers['x-forwarded-for'];
+  const raw=(typeof forwarded==='string'&&forwarded.split(',')[0].trim())||req.socket.remoteAddress||'';
+  return raw.replace(/^::ffff:/,'');
+}
+function logVisit(rec,req){
+  const visit={at:new Date().toISOString(),ip:clientIp(req),ua:String(req.headers['user-agent']||'').slice(0,300)};
+  rec.visits=(Array.isArray(rec.visits)?rec.visits:[]).concat(visit).slice(-200);
+  saveShares();
+}
 const equal=(a,b)=>typeof a==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a,'utf8'),Buffer.from(b,'utf8'));
 const fail=(code,message)=>{throw Object.assign(new Error(message),{code})};
 async function bytes(req,limit){const chunks=[];let n=0;for await(const b of req){if((n+=b.length)>limit)fail(413,'内容过大');chunks.push(b)}return Buffer.concat(chunks)}
@@ -177,6 +201,27 @@ try{
   if(url==='/api/login'&&req.method==='POST'){
     if(!equal((await bytes(req,512)).toString(),secret))fail(401,'Token 不正确');
     const nonce=randomBytes(24).toString('hex');res.setHeader('Set-Cookie',`jot=${nonce}.${sign(nonce)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${process.env.JOT_HTTPS==='1'?'; Secure':''}`);return send(200,{ok:true})}
+  const sharePublic=url.match(/^\/s\/([A-Za-z0-9_-]{20,32})(?:\/assets\/([a-f0-9-]{36}\.([a-z]+)))?$/);
+  if(sharePublic&&req.method==='GET'){
+    const rec=shareStore()[sharePublic[1]];
+    if(sharePublic[2]){
+      const dest=path.join(assets,sharePublic[2]);
+      if(!Object.hasOwn(mime,sharePublic[3])||!rec||!fs.existsSync(dest))fail(404,'文件不存在');
+      return send(200,fs.readFileSync(dest),mime[sharePublic[3]]);
+    }
+    if(!rec)return send(404,'<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><p style="font:15px/1.8 system-ui;padding:72px 24px;text-align:center;color:#66756d">分享链接不存在或已取消</p>','text/html; charset=utf-8');
+    if(!sharePage)fail(503,'分享页面尚未构建');
+    logVisit(rec,req);
+    return send(200,sharePage,'text/html; charset=utf-8');
+  }
+  const shareData=url.match(/^\/api\/share\/([A-Za-z0-9_-]{20,32})$/);
+  if(shareData&&req.method==='GET'){
+    const rec=shareStore()[shareData[1]];
+    if(!rec)fail(404,'分享不存在或已取消');
+    if(!fs.existsSync(notePath(rec.item)))fail(404,'分享的条目已不存在');
+    const {body,...meta}=read(rec.item);
+    return send(200,{title:meta.title,t:meta.t,createdAt:meta.createdAt,updatedAt:meta.updatedAt,body});
+  }
   const cookie=(req.headers.cookie||'').match(/(?:^|;\s*)jot=([a-f0-9]{48})\.([a-f0-9]{64})(?:;|$)/);
   if(!(cookie&&equal(cookie[2],sign(cookie[1])))&&!equal(req.headers.authorization,'Bearer '+secret))fail(401,'需要连接 Jot');
   if(url==='/api/sync'&&req.method==='GET'){
@@ -200,6 +245,23 @@ try{
     }
   }
   if(url==='/api/items'&&req.method==='GET')return send(200,all());
+  const shareItem=url.match(/^\/api\/items\/([1-9]\d{0,15})\/share$/);
+  if(shareItem){
+    const id=Number(shareItem[1]);
+    if(!fs.existsSync(notePath(id)))fail(404,'条目不存在');
+    if(req.method==='POST'){
+      let found=shareFor(id);
+      if(!found){const sid=randomBytes(16).toString('base64url');shareStore()[sid]={item:id,createdAt:new Date().toISOString(),visits:[]};saveShares();found={id:sid,rec:shareStore()[sid]}}
+      return send(200,shareLink(found.id,found.rec));
+    }
+    if(req.method==='GET'){const found=shareFor(id);return send(200,found?{shared:true,...shareLink(found.id,found.rec)}:{shared:false})}
+    if(req.method==='DELETE'){
+      let removed=false;
+      for(const [sid,rec] of Object.entries(shareStore()))if(rec&&rec.item===id){delete shareStore()[sid];removed=true}
+      if(removed)saveShares();
+      return send(200,{ok:true});
+    }
+  }
   if(url==='/api/trash'&&req.method==='GET')return send(200,trashNotes());
   const trashMatch=url.match(/^\/api\/trash\/([1-9]\d{0,15})(\/restore)?$/);
   if(trashMatch&&(req.method==='POST'||req.method==='DELETE')){

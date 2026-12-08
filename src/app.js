@@ -142,6 +142,70 @@ function expiryLabel(iso){
   const days=Math.ceil((at-Date.now())/86400000);
   return days<=0?'即将清除':`${days} 天后清除`;
 }
+const visitMoment=iso=>{const d=new Date(iso);return Number.isFinite(d.getTime())?d.toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'—'};
+function visitDevice(ua){
+  const s=String(ua||''),os=/iPhone/.test(s)?'iPhone':/iPad/.test(s)?'iPad':/Android/.test(s)?'Android':/Macintosh|Mac OS X/.test(s)?'Mac':/Windows/.test(s)?'Windows':/Linux/.test(s)?'Linux':'';
+  const app=/MicroMessenger/.test(s)?'微信':/Weibo/.test(s)?'微博':'';
+  const browser=/Edg\//.test(s)?'Edge':/OPR\//.test(s)?'Opera':/Firefox\//.test(s)?'Firefox':/Chrome\//.test(s)?'Chrome':/Safari\//.test(s)?'Safari':'';
+  return app?[app,os].filter(Boolean).join(' · '):[os||'未知设备',browser].filter(Boolean).join(' · ');
+}
+async function shareDialog(x){
+  if(!x||!served)return;
+  let info;
+  try{
+    const r=await fetch('/api/items/'+x.id+'/share');
+    if(!r.ok)throw Error();
+    const data=await r.json();
+    info=data.shared?data:null;
+  }catch{toast('无法读取分享状态');return}
+  const dlg=document.createElement('dialog');
+  dlg.className='share-dialog';
+  dlg.setAttribute('aria-label','分享链接');
+  dlg.innerHTML=`<h3>分享链接</h3><p class="share-hint"></p><div class="share-body"></div><footer></footer>`;
+  document.body.append(dlg);
+  const hint=dlg.querySelector('.share-hint'),body=dlg.querySelector('.share-body'),footer=dlg.querySelector('footer');
+  function paint(data){
+    info=data;
+    hint.textContent=data?'拿到链接的人都能只读查看这条笔记，内容始终是最新的。':'开启后任何拿到链接的人都能只读查看这条笔记的当前内容，可以随时停止。';
+    if(!data){
+      body.innerHTML='<p class="share-empty">这条笔记目前没有分享链接。</p>';
+      footer.innerHTML='<button type="button" data-open>开启分享</button><button type="button" data-close>关闭</button>';
+      footer.querySelector('[data-open]').focus();
+      return;
+    }
+    const url=location.origin+data.path;
+    const visits=Array.isArray(data.visits)?data.visits:[];
+    const rows=visits.slice().reverse().map(v=>`<li><time>${esc(visitMoment(v.at))}</time><span class="share-ip" title="${esc(v.ip||'')}">${esc(v.ip||'—')}</span><span class="share-dev">${esc(visitDevice(v.ua))}</span></li>`).join('');
+    body.innerHTML=`<div class="share-row"><input class="share-url" readonly aria-label="分享链接" spellcheck="false" value="${esc(url)}"><button type="button" data-copy>复制</button></div><section class="share-visits"><h4>打开记录 <span class="share-count">${visits.length}</span></h4>${rows?`<ul>${rows}</ul>`:'<p class="share-empty">还没有人打开过</p>'}</section>`;
+    footer.innerHTML='<button type="button" data-revoke>停止分享</button><button type="button" data-close>关闭</button>';
+    body.querySelector('.share-url').select();
+  }
+  dlg.addEventListener('click',async e=>{
+    const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+    if('close' in d){dlg.close();return}
+    if('open' in d){
+      try{
+        const r=await fetch('/api/items/'+x.id+'/share',{method:'POST'});
+        if(!r.ok)throw Error((await r.json().catch(()=>null))?.message||'无法开启分享');
+        paint(await r.json());toast('分享已开启');
+      }catch(err){toast(err.message||'无法开启分享')}
+      return;
+    }
+    if('copy' in d){
+      try{await navigator.clipboard.writeText(location.origin+info.path);toast('链接已复制')}
+      catch{body.querySelector('.share-url')?.select();toast('请手动复制链接')}
+      return;
+    }
+    if('revoke' in d){
+      try{const r=await fetch('/api/items/'+x.id+'/share',{method:'DELETE'});if(!r.ok)throw Error();paint(null);toast('已停止分享')}
+      catch{toast('停止分享失败')}
+      return;
+    }
+  });
+  dlg.onclose=()=>dlg.remove();
+  dlg.showModal();
+  paint(info);
+}
 function showInfo(x){const dlg=document.createElement('dialog');dlg.className='item-info';dlg.setAttribute('aria-label','条目详情');dlg.innerHTML=`<h3>详情</h3><dl><dt>计划时间</dt><dd>${x.date?esc(dateText(x.date)+' '+(x.time||'09:00')):'未设置'}</dd><dt>创建时间</dt><dd>${esc(timeLabel(x.createdAt))}</dd><dt>最后编辑时间</dt><dd>${esc(timeLabel(x.updatedAt,x.updated))}</dd></dl><button autofocus>关闭</button>`;document.body.append(dlg);dlg.querySelector('button').onclick=()=>dlg.close();dlg.onclose=()=>dlg.remove();dlg.showModal()}
 function row(x){let lead=x.t==='TODO'?`<input aria-label="切换任务完成状态" type="checkbox" data-check="${x.id}" ${x.done?'checked':''}>`:`<span class="noteicon">${typeIcon(false)}</span>`;if(view==='接下来'&&!query)lead=`<span class="rank">${x.no}</span>`+lead;const hideGroup=!query&&((view==='所有'&&todoLayout==='grouped')||view==='所有分组'||view==='未分组'||(isNoteView(view)&&view===x.g));const meta=[
   activePriority(x)?`<span class="row-marker" role="img" aria-label="${esc(x.p)}优先级" title="${esc(x.p)}优先级">${flag(x.p)}</span>`:'',
@@ -321,7 +385,7 @@ const calendar=icon('<rect x="3" y="4" width="18" height="17" rx="4"/><path d="M
 const focusBtn=`<button type="button" class="iconbtn focus-toggle" data-focus aria-pressed="${focusMode}" aria-label="${focusMode?'退出全屏':'全屏查看'}" title="${focusMode?'退出全屏':'全屏查看'}">${icon(focusShape(focusMode))}</button>`;
 const priorityMenu=x.t==='TODO'?`<details class="priority-control"><summary class="iconbtn" aria-label="${x.p||'无'}优先级，选择优先级" title="${x.p||'无'}优先级">${flag(x.p)}</summary><div class="action-menu">${[...pr,''].map(p=>`<button data-priority="${p}" aria-pressed="${p===x.p}">${flag(p)}${p||'无'}优先级${p===x.p?' ✓':''}</button>`).join('')}</div></details>`:'';
 const menuTools=x.t==='TODO'?`<div class="menu-tools"><div class="menu-priority" role="group" aria-label="优先级">${[...pr,''].map(p=>`<button type="button" data-priority="${p}" aria-pressed="${p===x.p}" class="${p===x.p?'sel':''}" title="${p||'无'}优先级">${flag(p)}<span>${p||'无'}</span></button>`).join('')}</div>${x.done?'':`<button type="button" data-next aria-pressed="${x.next}" class="menu-next">${star(x.next)}<span>${x.next?'移出接下来':'加入接下来'}</span></button>`}</div>`:'';
-$('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${back}<div class="meta"><span class="crumb">${check}<label class="group-picker"><span aria-hidden="true">${esc(x.g||'未分组')}</span><select id="grp" aria-label="所属分组" title="更改分组">${opts(x.t==='TODO'?groups.todo:groups.note,x.g,'未分组')}</select></label></span><label class="date-control ${isToday?'is-today':''}" title="设置日期和时间，到点会推送到手机">${calendar}<span class="date-text">${esc(dateLabel)}</span><input id="when" type="datetime-local" step="60" aria-label="设置日期和时间" value="${esc(when)}"></label></div><div class="detail-actions">${priorityMenu}${nextBtn}${focusBtn}<details><summary class="iconbtn" aria-label="更多条目操作" title="更多操作">${icon('<circle cx="12" cy="12" r="9"/><g fill="currentColor" stroke="none"><circle cx="8" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="16" cy="12" r="1.2"/></g>')}</summary><div class="action-menu">${menuTools}<button data-info>详情</button><button data-history>历史版本</button><button data-source>显示 Markdown</button><button data-convert>转为${x.t==='TODO'?'笔记':'待办'}</button><button data-delete-item>删除${x.t==='TODO'?'待办':'笔记'}…</button></div></details></div></header>
+$('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${back}<div class="meta"><span class="crumb">${check}<label class="group-picker"><span aria-hidden="true">${esc(x.g||'未分组')}</span><select id="grp" aria-label="所属分组" title="更改分组">${opts(x.t==='TODO'?groups.todo:groups.note,x.g,'未分组')}</select></label></span><label class="date-control ${isToday?'is-today':''}" title="设置日期和时间，到点会推送到手机">${calendar}<span class="date-text">${esc(dateLabel)}</span><input id="when" type="datetime-local" step="60" aria-label="设置日期和时间" value="${esc(when)}"></label></div><div class="detail-actions">${priorityMenu}${nextBtn}${focusBtn}<details><summary class="iconbtn" aria-label="更多条目操作" title="更多操作">${icon('<circle cx="12" cy="12" r="9"/><g fill="currentColor" stroke="none"><circle cx="8" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="16" cy="12" r="1.2"/></g>')}</summary><div class="action-menu">${menuTools}<button data-info>详情</button><button data-history>历史版本</button><button data-source>显示 Markdown</button>${served?'<button data-share>分享链接…</button>':''}<button data-convert>转为${x.t==='TODO'?'笔记':'待办'}</button><button data-delete-item>删除${x.t==='TODO'?'待办':'笔记'}…</button></div></details></div></header>
 <article><h1 class="${x.t==='TODO'?'task-title':''}"><input class="titlefield" aria-label="标题" value="${esc(x.title)}"></h1>
 <div class="doc-times" aria-label="创建和修改时间">${docTimesHTML(x)}</div>
 <div class="writing-area"><div id="writer"></div></div></article>`;const host=$('#writer');try{const w=await mountEditor(host,x.body,pic,body=>{
@@ -373,6 +437,7 @@ if(d.page){page(d.page);return}
 if(b.id==='kind'){kind=kind==='TODO'?'笔记':'TODO';updateComposer();$('#newtitle').focus();return}
 if('convert' in d){let x=chosen();x.t=x.t==='TODO'?'笔记':'TODO';if(x.g&&!(x.t==='TODO'?groups.todo:groups.note).includes(x.g))x.g='';x.done=false;x.next=false;x.no=0;changed(x);render();return}
 if('history' in d){const x=chosen();if(served)openHistory(x,()=>api.syncPending(x.id));else toast('历史版本仅在连接 Jot 服务时可用');return}
+if('share' in d){shareDialog(shown);return}
 if('source' in d){const id=chosen().id;editMarkdown(chosen(),(original,body)=>{const x=items.find(it=>it.id===id);if(!x||x.body!==original)return false;x.body=body;changed(x);render();return true},canEdit);return}
   if(d.next!==undefined){let x=chosen();if(!x.next&&nextCount()>=3){toast('「接下来」最多放 3 件，先移出一件');return}x.next=!x.next;if(x.next)x.no=Math.max(0,...items.filter(y=>y.next&&y!==x).map(y=>y.no))+1;changed(x);render();toast(x.next?'已加入「接下来」':'已移出「接下来」');return}
 if(d.move!==undefined){let list=visible(),i=list.findIndex(z=>z.id===+d.move),j=i+Number(b.getAttribute("d"));if(j<0||j>=list.length)return;[list[i].no,list[j].no]=[list[j].no,list[i].no];changed([list[i],list[j]]);render();return}
