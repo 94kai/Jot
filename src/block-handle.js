@@ -51,6 +51,10 @@ export function blockHandlePlugin({ insertTable, insertView, editable }) {
         const decos = [];
         state.doc.descendants((node, pos) => {
           if (node.type.name !== 'paragraph') return;
+          // Table cells have no free gutter to the left of their text; the
+          // handle would land on the previous cell.
+          const $pos = state.doc.resolve(pos + 1);
+          for (let depth = $pos.depth; depth > 0; depth--) if ($pos.node(depth).type.name === 'table') return;
           const empty = node.content.size === 0;
           const handle = document.createElement('button');
           handle.type = 'button';

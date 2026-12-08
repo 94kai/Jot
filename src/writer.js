@@ -2,6 +2,8 @@ import { mediaGaps } from './media-gaps.js';
 import {taskInputRule,taskItemView} from './task-list.js';
 import { selectionFormatting, linkMarkView } from "./selection-format.js";
 import { blockHandlePlugin } from './block-handle.js';
+import { tableTools } from './table-tools.js';
+import { tableWidths, htmlView, applyTableWidths, WIDTH_META } from './table-widths.js';
 import { customView, customViewNodeView, insertCustomView, insertCustomViewAt } from './custom-view.js';
 import { Editor, rootCtx, defaultValueCtx, editorViewCtx, serializerCtx, editorViewOptionsCtx } from '@milkdown/kit/core';
 import { commonmark } from '@milkdown/kit/preset/commonmark';
@@ -100,6 +102,18 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
   function key(v,e){
     if(!editable()||e.isComposing||v.composing||e.keyCode===229)return false;
     const {selection:s,schema}=v.state,{$from}=s;
+    // Width markers are invisible; keep a plain backspace/delete from eating
+    // them (the widths would then be forgotten on the next load).
+    if(s.empty&&(e.key==='Backspace'||e.key==='Delete')){
+      const node=e.key==='Backspace'?$from.nodeBefore:$from.nodeAfter;
+      if(node&&node.type.name==='html'&&/^<!--\s*jot-cols:/.test(node.attrs.value))return true;
+    }
+    // A GFM cell holds one paragraph, so Enter inside a table inserts an HTML
+    // line break instead of leaving the table or splitting the cell.
+    if(e.key==='Enter'&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&s.empty&&isInTable(v.state)&&$from.parent.type===schema.nodes.paragraph){
+      v.dispatch(v.state.tr.replaceSelectionWith(v.state.schema.nodes.html.create({value:'<br>'})));
+      return true;
+    }
     if(e.key==='Enter'&&s.empty&&$from.parent.type===schema.nodes.paragraph&&$from.parentOffset===$from.parent.content.size){
       const text=$from.parent.textContent;
       if(/^\/(table|表格)$/i.test(text)){makeTable(v,empty(),true);return true}
@@ -125,9 +139,12 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
     if(e.key==='Tab'&&isInTable(v.state)){const move=goToNextCell(e.shiftKey?-1:1);if(move(v.state,v.dispatch))return true;if(!e.shiftKey&&addRowAfter(v.state,v.dispatch)){goToNextCell(1)(v.state,v.dispatch);return true}}
     return false;
   }
-  const bridge=$prose(ctx=>new Plugin({props:{handleDOMEvents:linkEvents},filterTransaction:tr=>!tr.docChanged||editable(),view:()=>({update(v,prev){if(!root.isConnected)return;if(prev.doc!==v.state.doc)changed(ctx.get(serializerCtx)(v.state.doc));const active=isInTable(v.state);root.parentElement.querySelectorAll('[data-action="row"],[data-action="col"],[data-action^="del"]').forEach(b=>b.hidden=!active)}})}));
-  const editor=Editor.make().config(ctx=>{ctx.set(rootCtx,root);ctx.set(defaultValueCtx,initial);ctx.update(editorViewOptionsCtx,opt=>({...opt,editable,attributes:{'aria-label':readOnly?'正文预览（只读）':'Markdown 正文',role:readOnly?'article':'textbox','aria-multiline':'true',spellcheck:'false'},nodeViews:{image:picture,list_item:taskItemView,table:node=>new TableView(node,matchMedia('(max-width:820px)').matches?80:144),custom_view:customViewNodeView},markViews:{link:linkMarkView},handleKeyDown:key,handlePaste(v,e){if(!editable()||v.state.selection.$from.parent.type.spec.code)return false;let cd=e.clipboardData,f=Array.from(cd?.files||[]).find(f=>f.type.startsWith('image/'));if(f){image(f);return true}let t=cd?.getData('text/plain');if(t?.includes('\t')&&!isInTable(v.state)){let rows=t.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(r=>r.split('\t')),width=Math.max(...rows.map(r=>r.length));makeTable(v,rows.map(r=>Array.from({length:width},(_,i)=>r[i]||'')));return true}return false}}))}).use(commonmark).use(gfm).use(customView).use($inputRule(()=>taskInputRule)).use(mediaGaps).use(selectionFormatting).use(history).use(handle).use(bridge);
-  await editor.create();editor.action(ctx=>view=ctx.get(editorViewCtx));return {image,
+  let quiet=false;
+  const bridge=$prose(ctx=>new Plugin({props:{handleDOMEvents:linkEvents},filterTransaction:tr=>!tr.docChanged||editable()||Boolean(tr.getMeta(WIDTH_META)),view:()=>({update(v,prev){if(!root.isConnected)return;if(prev.doc!==v.state.doc&&!quiet)changed(ctx.get(serializerCtx)(v.state.doc))}})}));
+  const editor=Editor.make().config(ctx=>{ctx.set(rootCtx,root);ctx.set(defaultValueCtx,initial);ctx.update(editorViewOptionsCtx,opt=>({...opt,editable,attributes:{'aria-label':readOnly?'正文预览（只读）':'Markdown 正文',role:readOnly?'article':'textbox','aria-multiline':'true',spellcheck:'false'},nodeViews:{image:picture,list_item:taskItemView,table:node=>new TableView(node,matchMedia('(max-width:820px)').matches?80:144),html:htmlView,custom_view:customViewNodeView},markViews:{link:linkMarkView},handleKeyDown:key,handlePaste(v,e){if(!editable()||v.state.selection.$from.parent.type.spec.code)return false;let cd=e.clipboardData,f=Array.from(cd?.files||[]).find(f=>f.type.startsWith('image/'));if(f){image(f);return true}let t=cd?.getData('text/plain');if(t?.includes('\t')&&!isInTable(v.state)){let rows=t.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(r=>r.split('\t')),width=Math.max(...rows.map(r=>r.length));makeTable(v,rows.map(r=>Array.from({length:width},(_,i)=>r[i]||'')));return true}return false}}))}).use(commonmark).use(gfm).use(customView).use($inputRule(()=>taskInputRule)).use(mediaGaps).use(selectionFormatting).use(history).use(handle).use(tableTools).use(tableWidths).use(bridge);
+  await editor.create();editor.action(ctx=>view=ctx.get(editorViewCtx));
+  quiet=true;try{applyTableWidths(view)}finally{quiet=false}
+  return {image,
     refreshAccess(){if(view.editable!==editable()){view.setProps({editable});for(const box of root.querySelectorAll('.body-task-toggle input'))box.disabled=!view.editable}},
     flush(){view.domObserver.flush()},
     act(action){if(!editable())return;if(action==='table')makeTable(view,empty());else ({row:addRowAfter,col:addColumnAfter,delrow:deleteRow,delcol:deleteColumn}[action])?.(view.state,view.dispatch);view.focus()},destroy(){alive=false;void editor.destroy()}}}

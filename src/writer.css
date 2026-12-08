@@ -114,3 +114,13 @@ body>.sync-state{position:fixed;z-index:10;right:calc(16px + env(safe-area-inset
 .jot-view-dialog footer [data-save]{background:var(--green);color:var(--paper);font-weight:600}
 
 @media(max-width:820px){.jot-view-actions button{padding:7px 11px;font-size:13px}.jot-view-head{padding:5px 6px 5px 12px}}
+
+.table-tools{position:fixed;z-index:8;display:flex;align-items:center;gap:2px;padding:4px;border:1px solid var(--line);border-radius:9px;background:var(--card);box-shadow:var(--shadow)}
+.table-tools[hidden]{display:none}
+.table-tools button{padding:4px 8px;border-radius:6px;color:var(--mut);font-size:12px;line-height:1.7;white-space:nowrap}
+.table-tools button:hover{background:var(--wash);color:var(--deep)}
+@media(pointer:coarse){.table-tools button{padding:7px 10px;font-size:13px}}
+.jot-cols-marker{display:none}
+.col-guide{position:fixed;z-index:7;width:2px;background:var(--green);opacity:.55;pointer-events:none;border-radius:1px}
+.col-guide[hidden]{display:none}
+.jot-line-break{display:inline}
