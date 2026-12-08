@@ -88,13 +88,26 @@ export function blockHandlePlugin({ insertTable, insertView, editable }) {
         raf = requestAnimationFrame(() => {
           // Keep handles on a fixed left column even when a paragraph is
           // indented inside a list or blockquote. The handle is absolutely
-          // positioned relative to its <p>, so we subtract that paragraph's
-          // own indent from the base offset.
+          // positioned relative to its <p>, so subtract every ancestor's
+          // horizontal padding/border. offsetLeft would not do: a task <li>
+          // is positioned, so it swallows the list indent and leaves the
+          // handle on top of the checkbox.
           const baseLeft = -28.5; // -1.9em at the handle's 15px font size
+          const padding = new Map();
           for (const handle of view.dom.querySelectorAll('.block-handle')) {
             const p = handle.closest('p');
             if (!p) continue;
-            handle.style.left = `${baseLeft - p.offsetLeft}px`;
+            let indent = 0;
+            for (let el = p.parentElement; el && el !== view.dom; el = el.parentElement) {
+              let value = padding.get(el);
+              if (value === undefined) {
+                const style = getComputedStyle(el);
+                value = parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth);
+                padding.set(el, value);
+              }
+              indent += value;
+            }
+            handle.style.left = `${baseLeft - indent}px`;
           }
         });
       }
