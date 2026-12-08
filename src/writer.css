@@ -124,3 +124,6 @@ body>.sync-state{position:fixed;z-index:10;right:calc(16px + env(safe-area-inset
 .col-guide{position:fixed;z-index:7;width:2px;background:var(--green);opacity:.55;pointer-events:none;border-radius:1px}
 .col-guide[hidden]{display:none}
 .jot-line-break{display:inline}
+@media(width>600px){.app[data-focus=true]{grid-template-columns:minmax(0,1fr)}.app[data-focus=true] .side,.app[data-focus=true] .list{display:none}}
+.focus-toggle[aria-pressed=true]{background:var(--wash);color:var(--green)}
+@media(width<600px){.focus-toggle{display:none}}

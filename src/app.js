@@ -22,6 +22,16 @@ add({t:'笔记',title:'路上想到的一句话',body:'先记下来，之后再�
 if(!served)try{const saved=JSON.parse(localStorage.getItem('jot.writer.v1'));if(Array.isArray(saved)){items.splice(0,items.length,...saved);id=Math.max(0,...items.map(x=>x.id))}}catch{}
 if(!served)try{const g=JSON.parse(localStorage.getItem('jot.preview.groups.v2'));if(g&&['todo','note'].every(k=>Array.isArray(g[k])&&g[k].every(validGroup))){groups.todo.splice(0,groups.todo.length,...g.todo);groups.note.splice(0,groups.note.length,...g.note)}}catch{}
 let view='所有',filter='全部',query='',sel=hero.id,kind='TODO',editing=false,fold=new Set();
+let focusMode=false;
+const focusShape=on=>on?'<path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/>':'<path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/>';
+function applyFocus(){
+  $('.app').dataset.focus=String(focusMode);
+  for(const b of document.querySelectorAll('.focus-toggle')){
+    b.setAttribute('aria-pressed',String(focusMode));
+    b.title=b.ariaLabel=focusMode?'退出全屏':'全屏查看';
+    b.innerHTML=icon(focusShape(focusMode));
+  }
+}
 let todoLayout='grouped';try{todoLayout=localStorage.getItem('jot.ui.todoLayout')==='flat'?'flat':'grouped'}catch{}
 const todoViews=['接下来','已完成','所有'];
 const isTodoView=v=>todoViews.includes(v);
@@ -301,15 +311,17 @@ async function settleInput(ids){
   while(composition)await composition.done;
   if(shown&&ids.has(shown.id)){writer?.flush();commitTitle()}
 }
-async function detail(){const n=++epoch;endComposition();writing='';shown=view==='回收站'?null:chosen();writer?.destroy();writer=null;if(view==='回收站')return trashDetail(n);let x=shown,back=`<button type="button" class="mobile detail-back" data-page="list" aria-label="返回条目列表" title="返回条目列表">${icon('<path d="m14.5 5-7 7 7 7" stroke-linecap="round"/>')}</button>`;if(!x){$('.detail').innerHTML=back+'<p class="blank">选择或添加一个条目</p>';return}
+async function detail(){const n=++epoch;endComposition();writing='';shown=view==='回收站'?null:chosen();
+if(focusMode&&(!shown)){focusMode=false;applyFocus()}writer?.destroy();writer=null;if(view==='回收站')return trashDetail(n);let x=shown,back=`<button type="button" class="mobile detail-back" data-page="list" aria-label="返回条目列表" title="返回条目列表">${icon('<path d="m14.5 5-7 7 7 7" stroke-linecap="round"/>')}</button>`;if(!x){$('.detail').innerHTML=back+'<p class="blank">选择或添加一个条目</p>';return}
 let opts=(list,v,none)=>['',...list].map(s=>`<option value="${esc(s)}" ${s===v?'selected':''}>${esc(s||none)}</option>`).join('');
 const check=x.t==='TODO'?`<input type="checkbox" aria-label="完成任务" data-check="${x.id}" ${x.done?'checked':''}><span class="task-divider" aria-hidden="true"></span>`:'';
 const nextBtn=x.t==='TODO'&&!x.done?`<button class="iconbtn next-icon" data-next aria-pressed="${x.next}" aria-label="接下来" title="${x.next?'移出接下来':'加入接下来'}">${star(x.next)}</button>`:'';
 const isToday=x.date===localDay(),when=x.date?`${x.date}T${x.time||'09:00'}`:'',dateLabel=x.date?`${dateText(x.date)} ${x.time||'09:00'}`:'设置日期';
 const calendar=icon('<rect x="3" y="4" width="18" height="17" rx="4"/><path d="M3 9h18M7 13h2m2 0h2m2 0h2"/>');
+const focusBtn=`<button type="button" class="iconbtn focus-toggle" data-focus aria-pressed="${focusMode}" aria-label="${focusMode?'退出全屏':'全屏查看'}" title="${focusMode?'退出全屏':'全屏查看'}">${icon(focusShape(focusMode))}</button>`;
 const priorityMenu=x.t==='TODO'?`<details class="priority-control"><summary class="iconbtn" aria-label="${x.p||'无'}优先级，选择优先级" title="${x.p||'无'}优先级">${flag(x.p)}</summary><div class="action-menu">${[...pr,''].map(p=>`<button data-priority="${p}" aria-pressed="${p===x.p}">${flag(p)}${p||'无'}优先级${p===x.p?' ✓':''}</button>`).join('')}</div></details>`:'';
 const menuTools=x.t==='TODO'?`<div class="menu-tools"><div class="menu-priority" role="group" aria-label="优先级">${[...pr,''].map(p=>`<button type="button" data-priority="${p}" aria-pressed="${p===x.p}" class="${p===x.p?'sel':''}" title="${p||'无'}优先级">${flag(p)}<span>${p||'无'}</span></button>`).join('')}</div>${x.done?'':`<button type="button" data-next aria-pressed="${x.next}" class="menu-next">${star(x.next)}<span>${x.next?'移出接下来':'加入接下来'}</span></button>`}</div>`:'';
-$('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${back}<div class="meta"><span class="crumb">${check}<label class="group-picker"><span aria-hidden="true">${esc(x.g||'未分组')}</span><select id="grp" aria-label="所属分组" title="更改分组">${opts(x.t==='TODO'?groups.todo:groups.note,x.g,'未分组')}</select></label></span><label class="date-control ${isToday?'is-today':''}" title="设置日期和时间，到点会推送到手机">${calendar}<span class="date-text">${esc(dateLabel)}</span><input id="when" type="datetime-local" step="60" aria-label="设置日期和时间" value="${esc(when)}"></label></div><div class="detail-actions">${priorityMenu}${nextBtn}<details><summary class="iconbtn" aria-label="更多条目操作" title="更多操作">${icon('<circle cx="12" cy="12" r="9"/><g fill="currentColor" stroke="none"><circle cx="8" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="16" cy="12" r="1.2"/></g>')}</summary><div class="action-menu">${menuTools}<button data-info>详情</button><button data-history>历史版本</button><button data-source>显示 Markdown</button><button data-convert>转为${x.t==='TODO'?'笔记':'待办'}</button><button data-delete-item>删除${x.t==='TODO'?'待办':'笔记'}…</button></div></details></div></header>
+$('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${back}<div class="meta"><span class="crumb">${check}<label class="group-picker"><span aria-hidden="true">${esc(x.g||'未分组')}</span><select id="grp" aria-label="所属分组" title="更改分组">${opts(x.t==='TODO'?groups.todo:groups.note,x.g,'未分组')}</select></label></span><label class="date-control ${isToday?'is-today':''}" title="设置日期和时间，到点会推送到手机">${calendar}<span class="date-text">${esc(dateLabel)}</span><input id="when" type="datetime-local" step="60" aria-label="设置日期和时间" value="${esc(when)}"></label></div><div class="detail-actions">${priorityMenu}${nextBtn}${focusBtn}<details><summary class="iconbtn" aria-label="更多条目操作" title="更多操作">${icon('<circle cx="12" cy="12" r="9"/><g fill="currentColor" stroke="none"><circle cx="8" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="16" cy="12" r="1.2"/></g>')}</summary><div class="action-menu">${menuTools}<button data-info>详情</button><button data-history>历史版本</button><button data-source>显示 Markdown</button><button data-convert>转为${x.t==='TODO'?'笔记':'待办'}</button><button data-delete-item>删除${x.t==='TODO'?'待办':'笔记'}…</button></div></details></div></header>
 <article><h1 class="${x.t==='TODO'?'task-title':''}"><input class="titlefield" aria-label="标题" value="${esc(x.title)}"></h1>
 <div class="doc-times" aria-label="创建和修改时间">${docTimesHTML(x)}</div>
 <div class="writing-area"><div id="writer"></div></div></article>`;const host=$('#writer');try{const w=await mountEditor(host,x.body,pic,body=>{
@@ -322,6 +334,7 @@ if('trashItem' in d){trashSel=+d.trashItem;page('detail');render();return}
 if('trashRestore' in d){void restoreTrash(+d.trashRestore);return}
 if('trashPurge' in d){void purgeTrashItem(+d.trashPurge);return}
 if('trashReload' in d){trashState='loading';render();void loadTrash();return}
+if('focus' in d){focusMode=!focusMode;if(focusMode)setNavOpen(false);applyFocus();return}
 if('groups' in d){groupDialog(groups,b.dataset.groupType==='todo'?'todo':'note',async(type,op,name)=>{
   if(!canEdit())throw Error(lockedHint);
   if(!validGroup(name))throw Error('请输入 1–32 个字符的名称，且不能与系统入口重名');
@@ -374,7 +387,7 @@ document.addEventListener('change',e=>{const el=e.target;if(el.matches('.titlefi
   changed(x);render();
 });
 $('#q').oninput=e=>{const start=!query&&Boolean(e.target.value.trim());query=e.target.value.trim();if(start)filter='全部';editing=false;if(query&&view==='回收站')view='所有';render()};$('#q').onkeydown=e=>{if(e.key==='Enter')page('list')};
-function quickTodo(){kind='TODO';if(view==='回收站'||isNoteView(view)||query){view='所有';query='';$('#q').value='';filter='全部';render()}page('list');updateComposer();$('#newtitle').focus()}
+function quickTodo(){if(focusMode){focusMode=false;applyFocus()}kind='TODO';if(view==='回收站'||isNoteView(view)||query){view='所有';query='';$('#q').value='';filter='全部';render()}page('list');updateComposer();$('#newtitle').focus()}
 function focusCompose(){
   if(view==='回收站'){view='所有';query='';$('#q').value='';render()}
   page('list');const scope=scopeOf(view);if(scope&&!$('#newtitle').value)kind=scope;
@@ -401,7 +414,7 @@ document.addEventListener('keydown',e=>{
   if((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='k'){
     e.preventDefault();e.stopPropagation();if(!e.repeat){if(canEdit())quickTodo();else toast(lockedHint)}return;
   }
-  if(e.key==='Escape'){const m=document.querySelector('.detail-actions details[open]');if(m){m.open=false;m.querySelector('summary').focus();return}if(navOpen())setNavOpen(false)}
+  if(e.key==='Escape'){const m=document.querySelector('.detail-actions details[open]');if(m){m.open=false;m.querySelector('summary').focus();return}if(focusMode){focusMode=false;applyFocus();return}if(navOpen())setNavOpen(false)}
 },true);
 function quickAdd(title,body=''){
   const scope=scopeOf(view);
