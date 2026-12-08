@@ -112,7 +112,9 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
         if(tr.doc.resolve(start).parent.type===code){v.dispatch(tr.scrollIntoView());return true}
       }
     }
-    const blankList=s.empty&&$from.parent.type===schema.nodes.paragraph&&$from.parent.content.size===0&&$from.node(-1).type===schema.nodes.list_item;
+    // Only an item that holds nothing but this empty line may leave the list;
+    // a blank paragraph inside an item with content must not lift the item.
+    const blankList=s.empty&&$from.parent.type===schema.nodes.paragraph&&$from.parent.content.size===0&&$from.node(-1).type===schema.nodes.list_item&&$from.node(-1).childCount===1;
     if(blankList){
       // Enter or delete on an empty list item ends the list with a plain
       // paragraph. The default handlers would instead fold the empty block
