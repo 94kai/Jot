@@ -10,6 +10,7 @@ import { history } from '@milkdown/kit/plugin/history';
 import { Plugin, Selection, TextSelection } from '@milkdown/kit/prose/state';
 import { TableView, goToNextCell, addRowAfter, addColumnAfter, deleteColumn, deleteRow, isInTable } from '@milkdown/kit/prose/tables';
 import { $inputRule, $prose } from '@milkdown/kit/utils';
+import { liftListItem } from '@milkdown/kit/prose/schema-list';
 
 import {asset} from './storage.js';
 function makeTableNode(schema,grid){const n=schema.nodes,cell=(type,s)=>type.create(null,n.paragraph.create(null,s?schema.text(s):null));const rows=grid.map((row,i)=>{const hr=i===0;return n[hr?'table_header_row':'table_row'].create(null,row.map(s=>cell(n[hr?'table_header':'table_cell'],s)))});return n.table.create(null,rows)}
@@ -69,6 +70,14 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
         const tr=v.state.tr.delete(start,$from.pos).setBlockType(start,start,code,{language:fence[1]});
         if(tr.doc.resolve(start).parent.type===code){v.dispatch(tr.scrollIntoView());return true}
       }
+    }
+    const blankList=s.empty&&$from.parent.type===schema.nodes.paragraph&&$from.parent.content.size===0&&$from.node(-1).type===schema.nodes.list_item;
+    if(blankList){
+      // Enter or delete on an empty list item ends the list with a plain
+      // paragraph. The default handlers would instead fold the empty block
+      // into the previous item or grow a second invisible paragraph.
+      const endList=(e.key==='Backspace'||e.key==='Delete')||(e.key==='Enter'&&!e.shiftKey&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&$from.index(-2)===$from.node(-2).childCount-1);
+      if(endList&&liftListItem(schema.nodes.list_item)(v.state,v.dispatch))return true;
     }
     if(e.key==='Tab'&&isInTable(v.state)){const move=goToNextCell(e.shiftKey?-1:1);if(move(v.state,v.dispatch))return true;if(!e.shiftKey&&addRowAfter(v.state,v.dispatch)){goToNextCell(1)(v.state,v.dispatch);return true}}
     return false;
