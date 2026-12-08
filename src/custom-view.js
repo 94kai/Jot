@@ -337,7 +337,8 @@ export function customViewNodeView(node, view, getPos) {
   head.append(label, actions);
 
   frame.className = 'jot-view-frame';
-  frame.setAttribute('sandbox', 'allow-scripts');
+  // 同一源：视图里才能直接用 Jot 的登录态加载 /api/assets 图片。仅个人部署使用。
+  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
   frame.setAttribute('title', '自定义视图');
   status.textContent = '还没有绘制代码。';
   dom.append(head, frame, status);

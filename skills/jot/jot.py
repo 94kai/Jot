@@ -9,6 +9,19 @@ import secrets
 import ssl
 import sys
 from urllib.parse import urlsplit
+import uuid
+
+IMAGE_MIME = {'png': 'image/png', 'jpeg': 'image/jpeg', 'webp': 'image/webp', 'gif': 'image/gif', 'avif': 'image/avif', 'bmp': 'image/bmp'}
+
+
+def sniff_image(data):
+    if data[:8] == b'\x89PNG\r\n\x1a\n': return 'png'
+    if data[:3] == b'\xff\xd8\xff': return 'jpeg'
+    if data[:6] in (b'GIF87a', b'GIF89a'): return 'gif'
+    if data[:4] == b'RIFF' and data[8:12] == b'WEBP': return 'webp'
+    if data[:2] == b'BM' and len(data) > 14: return 'bmp'
+    if data[4:8] == b'ftyp' and data[8:12] in (b'avif', b'avis'): return 'avif'
+    return ''
 
 
 def main():
@@ -25,6 +38,8 @@ def main():
         p.add_argument('--group'); p.add_argument('--date', type=date_value)
         p.add_argument('--next', action='store_true'); p.add_argument('--offset', type=int, default=0)
         p.add_argument('--limit', type=int, default=20)
+    p = cmds.add_parser('asset', help='上传图片到 Jot，返回可在正文中引用的 markdown')
+    p.add_argument('file', help='本地图片路径（png / jpeg / webp / gif / avif / bmp，≤ 20 MB）')
     for cmd in ('get', 'done', 'reopen', 'edit', 'add-todo', 'add-note'):
         p = cmds.add_parser(cmd)
         if cmd.startswith('add-'):
@@ -63,6 +78,22 @@ def main():
 
     def summary(x):
         return {k:x.get(k,'') for k in ('id','rev','t','title','g','date','time','p','done','next')}
+
+    if args.cmd == 'asset':
+        data = Path(args.file).read_bytes()
+        if not data: raise ValueError('图片是空文件')
+        if len(data) > 20*1024*1024: raise ValueError('图片超过 20 MB')
+        ext = sniff_image(data)
+        if not ext: raise ValueError('仅支持 png / jpeg / webp / gif / avif / bmp；HEIC 请先转成 JPEG')
+        key = 'assets/' + str(uuid.uuid4()) + '.' + ext
+        conn.request('PUT', '/api/' + key, body=data,
+                     headers={'Authorization': 'Bearer ' + token, 'Content-Type': IMAGE_MIME[ext], 'Content-Length': str(len(data))})
+        res = conn.getresponse(); raw = res.read()
+        if res.status >= 400:
+            try: message = json.loads(raw).get('message', '上传失败')
+            except Exception: message = '上传失败'
+            raise ValueError(f'HTTP {res.status}: {message}')
+        return {'key': key, 'markdown': '![](' + key + ')', 'bytes': len(data)}
 
     cmd = args.cmd
     if cmd == 'groups': return api('groups')
