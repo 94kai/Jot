@@ -216,7 +216,7 @@ function render(changedIds){
   }else{a=visible();if(!a.some(x=>x.id===sel)){sel=a[0]?.id;editing=false}}
   $('nav').innerHTML=
     '<div class="nav-fixed"><div class="sub side-head">待办</div>'+
-    nav('接下来',icons.next)+nav('已完成',icons.done)+nav('所有',icons.all)+
+    nav('所有',icons.all)+nav('接下来',icons.next)+nav('已完成',icons.done)+
     '<div class="sub side-head">笔记</div></div>'+
     '<div class="note-scroll">'+nav('所有分组',noteIcons.all)+groups.note.map(v=>nav(v,noteIcons.group)).join('')+nav('未分组',noteIcons.none)+'</div>'+
     (served?'<div class="nav-divider"></div>'+trashNav():'');
