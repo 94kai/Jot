@@ -22,7 +22,7 @@ if(!served)try{const saved=JSON.parse(localStorage.getItem('jot.writer.v1'));if(
 if(!served)try{const g=JSON.parse(localStorage.getItem('jot.preview.groups.v2'));if(g&&['todo','note'].every(k=>Array.isArray(g[k])&&g[k].every(validGroup))){groups.todo.splice(0,groups.todo.length,...g.todo);groups.note.splice(0,groups.note.length,...g.note)}}catch{}
 let view='所有',filter='全部',query='',sel=hero.id,kind='TODO',editing=false,fold=new Set();
 let todoLayout='grouped';try{todoLayout=localStorage.getItem('jot.ui.todoLayout')==='flat'?'flat':'grouped'}catch{}
-const todoViews=['接下来','收集箱','已完成','所有'];
+const todoViews=['接下来','已完成','所有'];
 const isTodoView=v=>todoViews.includes(v);
 const isNoteView=v=>v==='所有分组'||v==='未分组'||groups.note.includes(v);
 const scopeOf=v=>isNoteView(v)?'笔记':isTodoView(v)?'TODO':'';
@@ -31,11 +31,9 @@ const linkedParam=Number(new URLSearchParams(location.search).get('item'));
 let linkedPending=Number.isSafeInteger(linkedParam)&&linkedParam>0?linkedParam:0;
 const nextCount=()=>items.filter(x=>x.next&&!x.done).length;
 const activePriority=x=>x.t==='TODO'?x.p:'';
-const isInbox=x=>x.t==='TODO'&&!x.g&&!activePriority(x)&&!x.date&&!x.next&&!x.done;
 const match=(x,v)=>{
   if(v==='所有')return x.t==='TODO';
   if(v==='已完成')return x.t==='TODO'&&x.done;
-  if(v==='收集箱')return isInbox(x);
   if(v==='接下来')return x.t==='TODO'&&x.next&&!x.done;
   if(v==='所有分组')return x.t==='笔记';
   if(v==='未分组')return x.t==='笔记'&&!x.g;
@@ -86,7 +84,7 @@ $('.nav-scrim').onclick=()=>setNavOpen(false);
 updateNavToggle();
 let timer;function toast(s){$('.toast').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('.toast').textContent='',2200)}
 const canvas=document.createElement('canvas');canvas.width=900;canvas.height=230;const c=canvas.getContext('2d');c.fillStyle='#e2e7bd';c.fillRect(0,0,900,230);c.fillStyle='#294f3c';c.save();c.translate(762,138);c.rotate(.44);c.beginPath();c.ellipse(0,0,152,222,0,0,Math.PI*2);c.clip();for(let i=-170;i<170;i+=16)c.fillRect(i,-240,9,480);c.restore();c.fillStyle='#294f3c';c.font='bold 20px ui-monospace,monospace';c.fillText('PAPER WALK   /   VOL. 04',38,56);c.font='bold 58px Songti SC,serif';c.fillText('纸上漫游',34,132);c.font='21px sans-serif';c.fillText('独立出版物展　·　周末特别场',38,184);const pic=canvas.toDataURL('image/png');
-const icons={inbox:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 13h5l2 3h4l2-3h5"/><path d="M5 5h14l2 8v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5z"/></svg>',all:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',next:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',done:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></svg>',trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>'};
+const icons={all:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',next:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',done:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></svg>',trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>'};
 const noteIcons={
   all:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3.4 8.2 4.3-8.2 4.3L3.8 7.7z"/><path d="m4.6 12.4 7.4 3.9 7.4-3.9"/><path d="m4.6 16.4 7.4 3.9 7.4-3.9"/></svg>',
   group:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.9h10a1.3 1.3 0 0 1 1.3 1.3v15.1L12 16.6l-6.3 3.7V5.2A1.3 1.3 0 0 1 7 3.9z"/></svg>',
@@ -209,7 +207,7 @@ async function trashDetail(n){
 function render(changedIds){
   if(!changedIds&&shown){writer?.flush();commitTitle()}
   openLinked();
-  if(![...groups.note,'所有','已完成','收集箱','接下来','所有分组','未分组','回收站'].includes(view))view='所有';
+  if(![...groups.note,'所有','已完成','接下来','所有分组','未分组','回收站'].includes(view))view='所有';
   const trashView=view==='回收站';let a=[];
   if(trashView){
     if(trashState==='idle'){trashState='loading';void loadTrash()}
@@ -217,7 +215,7 @@ function render(changedIds){
   }else{a=visible();if(!a.some(x=>x.id===sel)){sel=a[0]?.id;editing=false}}
   $('nav').innerHTML=
     '<div class="nav-fixed"><div class="sub side-head">待办</div>'+
-    nav('接下来',icons.next)+nav('收集箱',icons.inbox)+nav('已完成',icons.done)+nav('所有',icons.all)+
+    nav('接下来',icons.next)+nav('已完成',icons.done)+nav('所有',icons.all)+
     '<div class="sub side-head">笔记</div></div>'+
     '<div class="note-scroll">'+nav('所有分组',noteIcons.all)+groups.note.map(v=>nav(v,noteIcons.group)).join('')+nav('未分组',noteIcons.none)+'</div>'+
     (served?'<div class="nav-divider"></div>'+trashNav():'');
