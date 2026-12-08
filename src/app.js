@@ -1,6 +1,6 @@
 import {defaultGroups,validGroup} from '../shared/groups.js';
 import {groupDialog} from './groups.js';
-import {served} from './storage.js';
+import {served,asset} from './storage.js';
 import {deviceHeaders,setupDeviceSettings} from './device.js';
 import {connect,newID} from './sync.js';
 import {mountEditor} from './writer.js';
@@ -8,6 +8,7 @@ import {editMarkdown} from './source-dialog.js';
 import {openHistory} from './history.js';
 
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function brief(body){const lines=(body||'').split('\n').map(s=>s.trim()).filter(Boolean);for(const line of lines){const text=line.replace(/!\[[^\]]*\]\([^)]*\)/g,'').trim();if(text)return text}return lines.length?'图片':'暂无正文'}
 const groups={todo:[...defaultGroups],note:[...defaultGroups]},pr=['高','中','低'],items=[];let id=0;
 function add(o){const now=new Date().toISOString();items.push(Object.assign({id:served?newID():++id,t:'TODO',title:'',g:'',p:'',body:'',date:'',time:'',done:false,next:false,no:0,createdAt:now,updatedAt:now},o));return items.at(-1)}
 const hero=add({t:'笔记',title:'周末逛书店',g:groups.note[0],body:'周六留半天给书店。不赶场，先去街角翻翻新到的摄影集。\n\n![书展海报](paper-walk.png)\n\n## 行程草案\n| 时间 | 地点 | 想看 |\n| --- | --- | --- |\n| 10:00 | 街角书店 | 摄影集 |\n| 14:00 | 独立书展 | 手工装帧 |'});
@@ -137,7 +138,7 @@ function row(x){let lead=x.t==='TODO'?`<input aria-label="切换任务完成状�
   x.t==='TODO'&&x.next&&!x.done?`<span class="row-marker row-next" role="img" aria-label="接下来" title="接下来">${star(true)}</span>`:'',
   rowDate(x),
   x.g&&!hideGroup?`<span class="tagpill">${esc(x.g)}</span>`:''
-].filter(Boolean).join('');return `<div class="item ${x.id===sel?'chosen':''} ${x.done?'done':''}">${lead}<button class="entry" data-item="${x.id}"><b>${esc(x.title||'无标题')}</b><span>${esc(x.body.split('\n')[0]||'暂无正文')}</span><small>${meta||(!x.g&&!hideGroup?'未分组':'')}</small></button>${view==='接下来'&&!query?`<span class="mini"><button data-move="${x.id}" d="-1" title="前移">↑</button><button data-move="${x.id}" d="1" title="后移">↓</button></span>`:''}</div>`}
+].filter(Boolean).join('');return `<div class="item ${x.id===sel?'chosen':''} ${x.done?'done':''}">${lead}<button class="entry" data-item="${x.id}"><b>${esc(x.title||'无标题')}</b><span>${esc(brief(x.body))}</span><small>${meta||(!x.g&&!hideGroup?'未分组':'')}</small></button>${view==='接下来'&&!query?`<span class="mini"><button data-move="${x.id}" d="-1" title="前移">↑</button><button data-move="${x.id}" d="1" title="后移">↓</button></span>`:''}</div>`}
 function groupHead(g,count,key,addLabel){
   return `<div class="group-row"><button class="group" data-fold="${esc(key)}"><span class="chev">${fold.has(key)?'▶':'▼'}</span><span class="gname">${esc(g)}</span><small class="gcount">${count}</small></button><button type="button" class="gadd" data-add-item="${esc(g)}" aria-label="${esc(addLabel)}" title="${esc(addLabel)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button></div>`;
 }
@@ -157,7 +158,7 @@ function trashRows(){
   if(trashState==='loading')return '<div class="blank">正在读取回收站…</div>';
   if(trashState==='error'&&!trash.length)return `<div class="blank trash-empty"><strong>无法读取回收站</strong><small>${navigator.onLine?'服务端暂时没有响应，请稍后重试。':'回收站需要连接 Jot 服务。'}</small><button class="trash-retry" data-trash-reload>重新读取</button></div>`;
   if(!trash.length)return '<div class="blank trash-empty"><strong>回收站是空的</strong><small>删除的待办和笔记会在这里保留 30 天，到期自动彻底删除。</small></div>';
-  return trash.map(t=>`<div class="item trash-item ${t.id===trashSel?'chosen':''}"><span class="noteicon">${t.t==='TODO'?typeIcon(true):typeIcon(false)}</span><button class="entry" data-trash-item="${t.id}"><b>${esc(t.title||'无标题')}</b><span>${esc((t.body||'').split('\n')[0]||'暂无正文')}</span><small><span class="row-date">删除于 ${esc(deletedLabel(t.deletedAt))}</span><span class="trash-expiry">${esc(expiryLabel(t.expiresAt))}</span>${t.g?`<span class="tagpill">${esc(t.g)}</span>`:''}</small></button></div>`).join('');
+  return trash.map(t=>`<div class="item trash-item ${t.id===trashSel?'chosen':''}"><span class="noteicon">${t.t==='TODO'?typeIcon(true):typeIcon(false)}</span><button class="entry" data-trash-item="${t.id}"><b>${esc(t.title||'无标题')}</b><span>${esc(brief(t.body))}</span><small><span class="row-date">删除于 ${esc(deletedLabel(t.deletedAt))}</span><span class="trash-expiry">${esc(expiryLabel(t.expiresAt))}</span>${t.g?`<span class="tagpill">${esc(t.g)}</span>`:''}</small></button></div>`).join('');
 }
 async function loadTrash(){
   if(trashLoading)return;trashLoading=true;
@@ -314,7 +315,7 @@ $('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${
 <div class="doc-times" aria-label="创建和修改时间">${docTimesHTML(x)}</div>
 <div class="writing-area"><div id="writer"></div></div></article>`;const host=$('#writer');try{const w=await mountEditor(host,x.body,pic,body=>{
   if(n!==epoch||body===x.body)return;writing='body';x.body=body;changed(x,'body');
-  const brief=document.querySelector(`[data-item="${x.id}"] span`);if(brief)brief.textContent=body.split('\n')[0]||'暂无正文';
+  const preview=document.querySelector(`[data-item="${x.id}"] span`);if(preview)preview.textContent=brief(body);
 },toast,{canWrite:()=>n===epoch&&canWrite('body')});if(n!==epoch){w.destroy();return}writer=w;writer.refreshAccess()}catch(err){console.error(err);if(n===epoch)host.textContent='编辑器未能启动：'+err.message}}
 document.addEventListener('click',async e=>{const menu=e.target.closest('details');document.querySelectorAll('.detail-actions details[open]').forEach(m=>{if(m!==menu)m.open=false});let b=e.target.closest('button');if(!b)return;const d=b.dataset;if(menu)menu.open=false;
 if(b.matches(writeControls)&&!canEdit()){toast(lockedHint);return}
@@ -403,7 +404,37 @@ document.addEventListener('keydown',e=>{
   }
   if(e.key==='Escape'){const m=document.querySelector('.detail-actions details[open]');if(m){m.open=false;m.querySelector('summary').focus();return}if(navOpen())setNavOpen(false)}
 },true);
-$('.compose').onsubmit=e=>{e.preventDefault();const input=$('#newtitle'),v=input.value.trim();if(!v||input.readOnly)return;const scope=scopeOf(view);let x=add({t:kind,title:v,g:!query&&kind==='笔记'&&groups.note.includes(view)?view:''});persist(x);sel=x.id;editing=false;fold.delete(x.t==='TODO'?(x.g||'未分组'):'note:'+(x.g||'未分组'));input.value='';if(scope)kind=scope;render();page('list');toast(visible().includes(x)?'已添加':'已添加，当前筛选未展示')};
+function quickAdd(title,body=''){
+  const scope=scopeOf(view);
+  const x=add({t:kind,title,g:!query&&kind==='笔记'&&groups.note.includes(view)?view:'',body});
+  persist(x);sel=x.id;editing=false;fold.delete(x.t==='TODO'?(x.g||'未分组'):'note:'+(x.g||'未分组'));
+  if(scope)kind=scope;render();page('list');toast(visible().includes(x)?'已添加':'已添加，当前筛选未展示');
+  return x;
+}
+const composeInput=$('#newtitle');
+$('.compose').onsubmit=e=>{e.preventDefault();const v=composeInput.value.trim();if(!v||composeInput.readOnly)return;quickAdd(v);composeInput.value='';updateComposer()};
+$('.compose').addEventListener('paste',e=>{
+  if(!canEdit()||composeInput.readOnly)return;
+  const files=[...e.clipboardData.files].filter(f=>f.type.startsWith('image/'));
+  if(files.length){e.preventDefault();void pasteImages(files);return}
+  const text=(e.clipboardData.getData('text/plain')||'').trim();
+  if(!text||composeInput.value.trim())return;
+  e.preventDefault();
+  quickAdd([...text.replace(/\s+/g,' ').trim()].slice(0,10).join('').trim(),text);
+  composeInput.value='';updateComposer();
+});
+async function pasteImages(files){
+  const keys=[];
+  try{
+    for(const file of files){
+      const ext=(file.type.split('/')[1]||'png').replace(/[^a-z0-9]/gi,'')||'png';
+      const key='assets/'+crypto.randomUUID()+'.'+ext;
+      await asset(key,file);keys.push(key);
+    }
+  }catch(err){toast('图片未能保存：'+(err.message||'请检查浏览器存储空间'));return}
+  quickAdd(composeInput.value.trim(),keys.map(k=>`![](${k})`).join('\n\n'));
+  composeInput.value='';updateComposer();
+}
 if(served){setupDeviceSettings(toast);items.length=0;$('.app').inert=true;connect(items,ids=>{$('.app').inert=false;render(ids);focusOnReturn()},groups,settleInput).then(service=>{
   api=service;api.onAccessChange?.(()=>{applyAccess();focusOnReturn()});applyAccess();focusOnReturn();
 })}else{render();focusOnReturn()}
