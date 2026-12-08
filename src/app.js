@@ -106,6 +106,7 @@ function nav(v,ic){return `<button class="nav ${view===v&&!query?'active':''}" d
 const icon=(shape,fill='none')=>`<svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="${fill}">${shape}</svg>`;
 const flag=p=>`<span class="flag" data-level="${p}">${icon('<path d="M5 21V3m0 1h14l-3 5 3 5H5z"/>',p?'currentColor':'none')}</span>`;
 const star=active=>icon('<path d="m12 3 2.8 5.7 6.3.9-4.55 4.45 1.08 6.28L12 17.36l-5.63 2.97 1.08-6.28L2.9 9.6l6.3-.9z"/>',active?'currentColor':'none');
+const tocIcon='<path d="M9.5 6.5h10M9.5 12h10M9.5 17.5h10" stroke-linecap="round"/><path d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01" stroke-linecap="round" stroke-width="2.2"/>';
 const typeIcon=todo=>`<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">${todo?'<rect x="2" y="2" width="16" height="16" rx="3.5"/>':'<rect x="3" y="2" width="14" height="16" rx="2"/><path d="M6 7h8M6 10h8M6 13h5"/>'}</svg>`;
 function localDay(){const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
 function dateText(value){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(value);if(!m)return value==='12月4日'?dateText('2026-12-04'):value||'';const today=localDay();return (value===today?'今天，':'')+(m[1]===today.slice(0,4)?'':m[1]+'年')+Number(m[2])+'月'+Number(m[3])+'日'}
@@ -375,7 +376,66 @@ async function settleInput(ids){
   while(composition)await composition.done;
   if(shown&&ids.has(shown.id)){writer?.flush();commitTitle()}
 }
-async function detail(){const n=++epoch;endComposition();writing='';shown=view==='回收站'?null:chosen();
+// The outline lives in the sticky detail header so it stays reachable in long
+// notes. Headings come from the live ProseMirror DOM.
+let tocOpen=false,tocFrame=0,tocFlash=0,tocFlashed=null;
+const tocRoot=()=>$('.toc-control');
+function tocEntries(){
+  const host=$('#writer');if(!host)return[];
+  return [...host.querySelectorAll('.ProseMirror :is(h1,h2,h3,h4,h5,h6)')]
+    .map(el=>({el,level:+el.tagName.slice(1),text:el.textContent.trim()}))
+    .filter(h=>h.text);
+}
+function selectToc(index){
+  const root=tocRoot();if(!root)return;
+  root.querySelectorAll('.toc-menu button').forEach((button,i)=>{
+    const active=i===index;
+    button.classList.toggle('is-active',active);
+    if(active)button.setAttribute('aria-current','location');else button.removeAttribute('aria-current');
+  });
+}
+function markTocActive(reveal=false){
+  const root=tocRoot();if(!root||!tocOpen)return;
+  const entries=tocEntries(),buttons=[...root.querySelectorAll('.toc-menu button')];
+  if(buttons.length!==entries.length)return;
+  const box=$('.detail'),header=box?.querySelector('header');
+  const line=(box?.getBoundingClientRect().top||0)+(header?.offsetHeight||0)+40;
+  let active=0;
+  for(let i=0;i<entries.length;i++){
+    if(entries[i].el.getBoundingClientRect().top>line)break;
+    active=i;
+  }
+  selectToc(active);
+  if(!reveal)return;
+  const menu=root.querySelector('.toc-menu'),current=buttons[active];
+  if(current&&menu.clientHeight)menu.scrollTop=Math.max(0,current.offsetTop-menu.clientHeight/2+current.offsetHeight/2);
+}
+function setTocOpen(open){
+  const root=tocRoot();if(!root||(open&&root.hidden))return;
+  tocOpen=open;
+  root.querySelector('.toc-toggle').setAttribute('aria-expanded',String(open));
+  root.querySelector('.toc-menu').hidden=!open;
+  if(open)markTocActive(true);
+}
+function buildToc(){
+  const root=tocRoot();if(!root)return;
+  const entries=tocEntries(),menu=root.querySelector('.toc-menu');
+  if(!entries.length){setTocOpen(false);root.hidden=true;return}
+  const base=Math.min(...entries.map(entry=>entry.level));
+  const html=entries.map((entry,i)=>`<button type="button" data-toc="${i}" data-depth="${Math.min(3,entry.level-base)}" title="${esc(entry.text)}">${esc(entry.text)}</button>`).join('');
+  if(menu.innerHTML!==html)menu.innerHTML=html;
+  root.hidden=false;
+  if(tocOpen)requestAnimationFrame(()=>markTocActive());
+}
+function jumpToc(index){
+  const entry=tocEntries()[index];if(!entry)return;
+  setTocOpen(false);
+  entry.el.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+  tocFlashed?.classList.remove('toc-target');
+  entry.el.classList.add('toc-target');tocFlashed=entry.el;
+  clearTimeout(tocFlash);tocFlash=setTimeout(()=>{tocFlashed?.classList.remove('toc-target');tocFlashed=null},1500);
+}
+async function detail(){const n=++epoch;endComposition();writing='';tocOpen=false;shown=view==='回收站'?null:chosen();
 if(focusMode&&(!shown)){focusMode=false;applyFocus()}writer?.destroy();writer=null;if(view==='回收站')return trashDetail(n);let x=shown,back=`<button type="button" class="mobile detail-back" data-page="list" aria-label="返回条目列表" title="返回条目列表">${icon('<path d="m14.5 5-7 7 7 7" stroke-linecap="round"/>')}</button>`;if(!x){$('.detail').innerHTML=back+'<p class="blank">选择或添加一个条目</p>';return}
 let opts=(list,v,none)=>['',...list].map(s=>`<option value="${esc(s)}" ${s===v?'selected':''}>${esc(s||none)}</option>`).join('');
 const check=x.t==='TODO'?`<input type="checkbox" aria-label="完成任务" data-check="${x.id}" ${x.done?'checked':''}><span class="task-divider" aria-hidden="true"></span>`:'';
@@ -385,20 +445,24 @@ const calendar=icon('<rect x="3" y="4" width="18" height="17" rx="4"/><path d="M
 const focusBtn=`<button type="button" class="iconbtn focus-toggle" data-focus aria-pressed="${focusMode}" aria-label="${focusMode?'退出全屏':'全屏查看'}" title="${focusMode?'退出全屏':'全屏查看'}">${icon(focusShape(focusMode))}</button>`;
 const priorityMenu=x.t==='TODO'?`<details class="priority-control"><summary class="iconbtn" aria-label="${x.p||'无'}优先级，选择优先级" title="${x.p||'无'}优先级">${flag(x.p)}</summary><div class="action-menu">${[...pr,''].map(p=>`<button data-priority="${p}" aria-pressed="${p===x.p}">${flag(p)}${p||'无'}优先级${p===x.p?' ✓':''}</button>`).join('')}</div></details>`:'';
 const menuTools=x.t==='TODO'?`<div class="menu-tools"><div class="menu-priority" role="group" aria-label="优先级">${[...pr,''].map(p=>`<button type="button" data-priority="${p}" aria-pressed="${p===x.p}" class="${p===x.p?'sel':''}" title="${p||'无'}优先级">${flag(p)}<span>${p||'无'}</span></button>`).join('')}</div>${x.done?'':`<button type="button" data-next aria-pressed="${x.next}" class="menu-next">${star(x.next)}<span>${x.next?'移出接下来':'加入接下来'}</span></button>`}</div>`:'';
-$('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${back}<div class="meta"><span class="crumb">${check}<label class="group-picker"><span aria-hidden="true">${esc(x.g||'未分组')}</span><select id="grp" aria-label="所属分组" title="更改分组">${opts(x.t==='TODO'?groups.todo:groups.note,x.g,'未分组')}</select></label></span><label class="date-control ${isToday?'is-today':''}" title="设置日期和时间，到点会推送到手机">${calendar}<span class="date-text">${esc(dateLabel)}</span><input id="when" type="datetime-local" step="60" aria-label="设置日期和时间" value="${esc(when)}"></label></div><div class="detail-actions">${priorityMenu}${nextBtn}${focusBtn}<details><summary class="iconbtn" aria-label="更多条目操作" title="更多操作">${icon('<circle cx="12" cy="12" r="9"/><g fill="currentColor" stroke="none"><circle cx="8" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="16" cy="12" r="1.2"/></g>')}</summary><div class="action-menu">${menuTools}<button data-info>详情</button><button data-history>历史版本</button><button data-source>显示 Markdown</button>${served?'<button data-share>分享链接…</button>':''}<button data-convert>转为${x.t==='TODO'?'笔记':'待办'}</button><button data-delete-item>删除${x.t==='TODO'?'待办':'笔记'}…</button></div></details></div></header>
+const tocHTML=`<div class="toc-control" hidden><button type="button" class="iconbtn toc-toggle" data-toc-toggle aria-expanded="false" aria-controls="toc-menu" aria-label="目录" title="目录">${icon(tocIcon)}</button><nav class="toc-menu" id="toc-menu" aria-label="正文目录" hidden></nav></div>`;
+$('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${back}<div class="meta"><span class="crumb">${check}<label class="group-picker"><span aria-hidden="true">${esc(x.g||'未分组')}</span><select id="grp" aria-label="所属分组" title="更改分组">${opts(x.t==='TODO'?groups.todo:groups.note,x.g,'未分组')}</select></label></span><label class="date-control ${isToday?'is-today':''}" title="设置日期和时间，到点会推送到手机">${calendar}<span class="date-text">${esc(dateLabel)}</span><input id="when" type="datetime-local" step="60" aria-label="设置日期和时间" value="${esc(when)}"></label></div><div class="detail-actions">${priorityMenu}${nextBtn}${tocHTML}${focusBtn}<details><summary class="iconbtn" aria-label="更多条目操作" title="更多操作">${icon('<circle cx="12" cy="12" r="9"/><g fill="currentColor" stroke="none"><circle cx="8" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="16" cy="12" r="1.2"/></g>')}</summary><div class="action-menu">${menuTools}<button data-info>详情</button><button data-history>历史版本</button><button data-source>显示 Markdown</button>${served?'<button data-share>分享链接…</button>':''}<button data-convert>转为${x.t==='TODO'?'笔记':'待办'}</button><button data-delete-item>删除${x.t==='TODO'?'待办':'笔记'}…</button></div></details></div></header>
 <article><h1 class="${x.t==='TODO'?'task-title':''}"><input class="titlefield" aria-label="标题" value="${esc(x.title)}"></h1>
 <div class="doc-times" aria-label="创建和修改时间">${docTimesHTML(x)}</div>
 <div class="writing-area"><div id="writer"></div></div></article>`;const host=$('#writer');try{const w=await mountEditor(host,x.body,pic,body=>{
   if(n!==epoch||body===x.body)return;writing='body';x.body=body;changed(x,'body');
   const preview=document.querySelector(`[data-item="${x.id}"] span`);if(preview)preview.textContent=brief(body);
-},toast,{canWrite:()=>n===epoch&&canWrite('body')});if(n!==epoch){w.destroy();return}writer=w;writer.refreshAccess()}catch(err){console.error(err);if(n===epoch)host.textContent='编辑器未能启动：'+err.message}}
-document.addEventListener('click',async e=>{const menu=e.target.closest('details');document.querySelectorAll('.detail-actions details[open]').forEach(m=>{if(m!==menu)m.open=false});let b=e.target.closest('button');if(!b)return;const d=b.dataset;if(menu)menu.open=false;
+  buildToc();
+},toast,{canWrite:()=>n===epoch&&canWrite('body')});if(n!==epoch){w.destroy();return}writer=w;writer.refreshAccess();buildToc()}catch(err){console.error(err);if(n===epoch)host.textContent='编辑器未能启动：'+err.message}}
+document.addEventListener('click',async e=>{if(tocOpen&&!e.target.closest('.toc-control'))setTocOpen(false);const menu=e.target.closest('details');document.querySelectorAll('.detail-actions details[open]').forEach(m=>{if(m!==menu)m.open=false});let b=e.target.closest('button');if(!b)return;const d=b.dataset;if(menu)menu.open=false;
 if(b.matches(writeControls)&&!canEdit()){toast(lockedHint);return}
 if('trashItem' in d){trashSel=+d.trashItem;page('detail');render();return}
 if('trashRestore' in d){void restoreTrash(+d.trashRestore);return}
 if('trashPurge' in d){void purgeTrashItem(+d.trashPurge);return}
 if('trashReload' in d){trashState='loading';render();void loadTrash();return}
 if('focus' in d){focusMode=!focusMode;if(focusMode)setNavOpen(false);applyFocus();return}
+if('tocToggle' in d){setTocOpen(!tocOpen);return}
+if('toc' in d){jumpToc(+d.toc);return}
 if('groups' in d){groupDialog(groups,b.dataset.groupType==='todo'?'todo':'note',async(type,op,name)=>{
   if(!canEdit())throw Error(lockedHint);
   if(!validGroup(name))throw Error('请输入 1–32 个字符的名称，且不能与系统入口重名');
@@ -474,12 +538,13 @@ window.addEventListener('focus',()=>requestAnimationFrame(focusOnReturn));
 document.addEventListener('visibilitychange',()=>{if(document.hidden)awaitingForeground=true;else requestAnimationFrame(focusOnReturn)});
 wideNav.addEventListener('change',()=>{if(wideNav.matches)$('.app').dataset.navOpen='false';updateNavToggle()});
 setInterval(updateDocTimes,60000);
+$('.detail').addEventListener('scroll',()=>{if(!tocOpen)return;cancelAnimationFrame(tocFrame);tocFrame=requestAnimationFrame(()=>markTocActive())},{passive:true});
 document.addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.isComposing||e.keyCode===229||$('.app').inert||document.querySelector('dialog[open]'))return;
   if((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='k'){
     e.preventDefault();e.stopPropagation();if(!e.repeat){if(canEdit())quickTodo();else toast(lockedHint)}return;
   }
-  if(e.key==='Escape'){const m=document.querySelector('.detail-actions details[open]');if(m){m.open=false;m.querySelector('summary').focus();return}if(focusMode){focusMode=false;applyFocus();return}if(navOpen())setNavOpen(false)}
+  if(e.key==='Escape'){const m=document.querySelector('.detail-actions details[open]');if(m){m.open=false;m.querySelector('summary').focus();return}if(tocOpen){setTocOpen(false);$('.toc-toggle')?.focus();return}if(focusMode){focusMode=false;applyFocus();return}if(navOpen())setNavOpen(false)}
 },true);
 function quickAdd(title,body=''){
   const scope=scopeOf(view);

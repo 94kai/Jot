@@ -168,3 +168,19 @@ body>.sync-state{position:fixed;z-index:10;right:calc(16px + env(safe-area-inset
 .share-dialog footer [data-open]{margin-right:auto;background:var(--green);color:var(--paper);font-weight:600}
 .share-dialog footer [data-revoke]{margin-right:auto;color:var(--red)}
 .share-dialog footer [data-close]{background:var(--wash)}
+
+/* 正文目录：固定在详情页顶部操作栏，展开后浮出各级标题的清单。 */
+.toc-control[hidden]{display:none}
+.toc-toggle[aria-expanded=true]{color:var(--deep);background:var(--wash)}
+.toc-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:4;width:min(300px,calc(100vw - 28px));max-height:min(58vh,460px);overflow:auto;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:var(--shadow);scrollbar-width:none}
+.toc-menu::-webkit-scrollbar{display:none}
+.toc-menu button{display:block;width:100%;padding:7px 10px;border-radius:7px;color:var(--ink);font-size:13px;line-height:1.5;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.toc-menu button:hover{background:var(--wash);color:var(--deep)}
+.toc-menu button[data-depth="1"]{padding-left:24px;color:var(--mut);font-size:12.5px}
+.toc-menu button[data-depth="2"]{padding-left:38px;color:var(--faint);font-size:12px}
+.toc-menu button[data-depth="3"]{padding-left:52px;color:var(--faint);font-size:12px}
+.toc-menu button.is-active{color:var(--deep);font-weight:600;background:var(--wash)}
+.toc-target{animation:toc-flash 1.4s ease-out;border-radius:6px}
+@keyframes toc-flash{0%,45%{background-color:var(--wash)}100%{background-color:transparent}}
+.ProseMirror :is(h1,h2,h3,h4,h5,h6){scroll-margin-top:80px}
+@media(width<600px){.toc-menu button{padding-top:9px;padding-bottom:9px}}
