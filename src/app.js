@@ -49,7 +49,21 @@ const byType=(x,v=view)=>{
   if(query)return (filter==='全部'||x.t===filter)&&(x.t!=='TODO'||completedShown());
   return x.t!=='TODO'||!isTodoView(v)||v==='已完成'||completedShown()||!x.done;
 };
-const visible=()=>{let a=items.filter(x=>byType(x)&&(query?(x.title+' '+x.body).toLowerCase().includes(query.toLowerCase()):match(x,view)));return view==='接下来'&&!query?a.sort((m,n)=>m.no-n.no):a};
+const modifiedAt=x=>Date.parse(x.updatedAt)||0;
+const priorityRank=x=>{const i=pr.indexOf(x.p);return i<0?pr.length:i};
+const plannedAt=x=>{if(!x.date)return Infinity;const t=Date.parse(`${x.date}T${x.time||'09:00'}`);return Number.isFinite(t)?t:Infinity};
+const todoOrder=(m,n)=>{
+  const p=priorityRank(m)-priorityRank(n);if(p)return p;
+  const a=plannedAt(m),b=plannedAt(n);if(a!==b)return a<b?-1:1;
+  return modifiedAt(n)-modifiedAt(m);
+};
+const visible=()=>{
+  const a=items.filter(x=>byType(x)&&(query?(x.title+' '+x.body).toLowerCase().includes(query.toLowerCase()):match(x,view)));
+  if(view==='接下来'&&!query)return a.sort((m,n)=>m.no-n.no);
+  if(query?filter==='笔记':isNoteView(view))return a.sort((m,n)=>modifiedAt(n)-modifiedAt(m));
+  if(query?filter==='TODO':isTodoView(view))return a.sort(todoOrder);
+  return a;
+};
 const chosen=()=>items.find(x=>x.id===sel);
 const wideNav=matchMedia('(width > 820px)');
 const navOpen=()=>$('.app').dataset.navOpen==='true';
