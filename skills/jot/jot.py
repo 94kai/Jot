@@ -52,6 +52,9 @@ def main():
             p.add_argument('--body', help='Markdown 正文，- 表示从标准输入读取'); p.add_argument('--group')
             p.add_argument('--date', type=date_value); p.add_argument('--time', type=time_value)
             p.add_argument('--priority', choices=['', '高', '中', '低'])
+    p = cmds.add_parser('history', help='列出历史版本；--rev 读取某一版的完整记录')
+    p.add_argument('id', type=int)
+    p.add_argument('--rev', type=int)
     args = cli.parse_args()
     # Never redirect, and never pass a bearer token on the command line.
     default_url = 'https://10.37.64.126:4173'
@@ -114,6 +117,14 @@ def main():
             if term: row['snippet'] = x['body'][max(0,pos-35):max(0,pos)+110]
             rows.append(row)
         return {'total':len(rows),'offset':args.offset,'items':rows[args.offset:args.offset+args.limit]}
+    if cmd == 'history':
+        base = 'items/%d/history' % args.id
+        if args.rev is not None:
+            return api(base + '/' + str(args.rev))
+        data = api(base)
+        current = data['current']
+        return {'id':current['id'],'current':{k:current.get(k) for k in ('rev','updatedAt','title')},
+                'total':len(data['versions']),'versions':data['versions']}
     if cmd.startswith('add-'):
         x = dict(id=secrets.randbelow(2**52-1)+1,rev=0,t='TODO' if cmd=='add-todo' else '笔记',
                  title='',g='',date='',time='',p='',body='',done=False,next=False,no=0)
