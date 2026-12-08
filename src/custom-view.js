@@ -41,11 +41,12 @@ function walk(node, visit) {
 }
 
 // Turn a `view` code block into a dedicated mdast node before Milkdown maps the
-// tree onto the ProseMirror schema.
+// tree onto the ProseMirror schema. The fence info after `view` is the optional
+// display name, so it survives as ```view 名称 without touching the data.
 const remarkCustomView = $remark('jot-custom-view', () => () => (tree) => {
   walk(tree, (node) => {
     if (node.type !== 'code' || String(node.lang ?? '').trim().toLowerCase() !== 'view') return;
-    return { type: 'customView', ...splitSource(node.value) };
+    return { type: 'customView', ...splitSource(node.value), name: String(node.meta ?? '').trim() };
   });
 });
 
@@ -58,29 +59,33 @@ const customViewSchema = $nodeSchema('custom_view', () => ({
   attrs: {
     data: { default: '', validate: 'string' },
     code: { default: '', validate: 'string' },
+    name: { default: '', validate: 'string' },
   },
   parseDOM: [{
     tag: 'div[data-jot-view]',
     getAttrs: (dom) => {
       try {
         const value = JSON.parse(dom.getAttribute('data-jot-view') || '{}');
-        return { data: String(value.data ?? ''), code: String(value.code ?? '') };
+        return { data: String(value.data ?? ''), code: String(value.code ?? ''), name: String(value.name ?? '') };
       } catch { return false; }
     },
   }],
   toDOM: (node) => ['div', {
-    'data-jot-view': JSON.stringify({ data: node.attrs.data, code: node.attrs.code }),
+    'data-jot-view': JSON.stringify({ data: node.attrs.data, code: node.attrs.code, name: node.attrs.name }),
   }],
   parseMarkdown: {
     match: (node) => node.type === 'customView',
     runner: (state, node, type) => {
-      state.addNode(type, { data: node.data ?? '', code: node.code ?? '' });
+      state.addNode(type, { data: node.data ?? '', code: node.code ?? '', name: node.name ?? '' });
     },
   },
   toMarkdown: {
     match: (node) => node.type.name === 'custom_view',
     runner: (state, node) => {
-      state.addNode('code', undefined, joinSource(node.attrs.data, node.attrs.code), { lang: 'view' });
+      state.addNode('code', undefined, joinSource(node.attrs.data, node.attrs.code), {
+        lang: 'view',
+        ...(node.attrs.name ? { meta: node.attrs.name } : {}),
+      });
     },
   },
 }));
@@ -229,7 +234,7 @@ export function customViewNodeView(node, view, getPos) {
   head.className = 'jot-view-head';
   const label = document.createElement('span');
   label.className = 'jot-view-name';
-  label.textContent = '自定义视图';
+  label.textContent = node.attrs.name || '自定义视图';
   const actions = document.createElement('div');
   actions.className = 'jot-view-actions';
   const frame = document.createElement('iframe');
@@ -262,17 +267,21 @@ export function customViewNodeView(node, view, getPos) {
     dialog.className = 'jot-view-dialog';
     dialog.setAttribute('aria-labelledby', 'jot-view-heading');
     dialog.innerHTML = `<header><small>自定义视图</small><h2 id="jot-view-heading">编辑视图</h2><p>数据供代码使用，代码返回 HTML。保存后立即重绘。</p></header>
+      <div class="jot-view-field"><label for="jot-view-name">名称 <span>可选</span></label><input id="jot-view-name" maxlength="32" spellcheck="false" autocomplete="off" placeholder="自定义视图" aria-describedby="jot-view-name-hint"><p class="jot-view-hint" id="jot-view-name-hint">显示在区块左上角；留空时用「自定义视图」。</p></div>
       <div class="jot-view-field"><label for="jot-view-data">数据源 <span>JSON</span></label><textarea id="jot-view-data" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="jot-view-data-hint"></textarea><p class="jot-view-hint" id="jot-view-data-hint">只改这里也能更新视图，例如记录一次新体重。</p></div>
       <div class="jot-view-field"><label for="jot-view-code">绘制代码 <span>JavaScript</span></label><textarea id="jot-view-code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="jot-view-code-hint"></textarea><p class="jot-view-hint" id="jot-view-code-hint"><code>data</code> 是解析后的数据；返回 HTML，或返回 <code>(root, data) =&gt; {…}</code> 自己渲染并绑定交互。可用 <code>--green</code>、<code>--ink</code>、<code>--mut</code>、<code>--line</code>、<code>--wash</code>、<code>--card</code> 配色变量。</p></div>
       <footer><span role="status" aria-live="polite"></span><button type="button" data-cancel>取消</button><button type="button" data-save>保存修改</button></footer>`;
 
+    const nameField = dialog.querySelector('#jot-view-name');
     const dataField = dialog.querySelector('#jot-view-data');
     const codeField = dialog.querySelector('#jot-view-code');
     const message = dialog.querySelector('[role=status]');
     const save = dialog.querySelector('[data-save]');
+    nameField.value = current.attrs.name;
     dataField.value = current.attrs.data;
     codeField.value = current.attrs.code;
     const clear = () => { message.textContent = ''; };
+    nameField.oninput = clear;
     dataField.oninput = clear;
     codeField.oninput = clear;
 
@@ -299,6 +308,7 @@ export function customViewNodeView(node, view, getPos) {
         ...latest.attrs,
         data: dataField.value.trim(),
         code: codeField.value,
+        name: nameField.value.trim(),
       }));
       dialog.close();
     }
@@ -322,8 +332,7 @@ export function customViewNodeView(node, view, getPos) {
   }
 
   actions.append(
-    action('数据', '编辑数据源', () => openEditor('data')),
-    action('代码', '编辑绘制代码', () => openEditor('code')),
+    action('源码', '编辑名称、数据源和绘制代码', () => openEditor()),
   );
   head.append(label, actions);
 
@@ -355,6 +364,7 @@ export function customViewNodeView(node, view, getPos) {
       if (next.type !== node.type) return false;
       const changed = next.attrs.data !== node.attrs.data || next.attrs.code !== node.attrs.code;
       node = next;
+      label.textContent = node.attrs.name || '自定义视图';
       if (changed) render();
       return true;
     },

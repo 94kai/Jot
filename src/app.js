@@ -115,7 +115,9 @@ function modifiedText(x){
   if(Number.isFinite(at)&&Date.now()-at<3600000)return '一小时内';
   return docTime(x.updatedAt,x.updated);
 }
-function docTimesHTML(x){return `<span>创建于 ${esc(docTime(x.createdAt))}</span><span class="doc-sep" aria-hidden="true"></span><span>最后修改 ${esc(modifiedText(x))}</span>`}
+const createdIcon=icon('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.6V12l3.1 1.9"/>');
+const editedIcon=icon('<path d="M4 20h4.2L20 8.2a2.2 2.2 0 0 0-3.1-3.1L5 17v3z"/><path d="m13.8 6.5 3.7 3.7"/>');
+function docTimesHTML(x){return `<span class="doc-time" title="创建时间">${createdIcon}<span class="vh">创建于</span>${esc(docTime(x.createdAt))}</span><span class="doc-time" title="最后修改">${editedIcon}<span class="vh">最后修改</span>${esc(modifiedText(x))}</span>`}
 function updateDocTimes(){const el=document.querySelector('.doc-times');if(!el||!shown)return;const html=docTimesHTML(shown);if(el.innerHTML!==html)el.innerHTML=html}
 const dayKey=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 function deletedLabel(iso){
