@@ -11,11 +11,22 @@ import { commonmark } from '@milkdown/kit/preset/commonmark';
 import { gfm } from '@milkdown/kit/preset/gfm';
 import { NodeSelection, Plugin, Selection, TextSelection } from '@milkdown/kit/prose/state';
 import { TableView, addRowAfter, addColumnAfter, deleteColumn, deleteRow, isInTable } from '@milkdown/kit/prose/tables';
-import { $inputRule, $prose } from '@milkdown/kit/utils';
+import { $inputRule, $prose, $remark } from '@milkdown/kit/utils';
 import { liftListItem } from '@milkdown/kit/prose/schema-list';
 
 import {asset,served} from './storage.js';
 import {UndoHistory} from './undo.js';
+// Raw <br> lines are Markdown spacers. Milkdown can leave the inline HTML atom
+// directly in the document, where it has no usable caret position. Wrapping it
+// in a paragraph keeps the Markdown unchanged and makes the line a real block.
+const topLevelBreaks=$remark('jotTopLevelBreaks',()=>function(){
+  return function(tree){
+    if(!tree||!Array.isArray(tree.children))return;
+    tree.children=tree.children.map(child=>child.type==='html'&&/^<br\s*\/?>$/i.test((child.value||'').trim())
+      ? {type:'paragraph',children:[child],position:child.position}
+      : child);
+  };
+});
 function makeTableNode(schema,grid){const n=schema.nodes,cell=(type,s)=>type.create(null,n.paragraph.create(null,s?schema.text(s):null));const rows=grid.map((row,i)=>{const hr=i===0;return n[hr?'table_header_row':'table_row'].create(null,row.map(s=>cell(n[hr?'table_header':'table_cell'],s)))});return n.table.create(null,rows)}
 function makeTable(v,grid,slash=false){const {schema,selection}=v.state,tr=v.state.tr,from=slash?selection.$from.start():selection.from;if(slash)tr.delete(from,selection.to);tr.replaceSelectionWith(makeTableNode(schema,grid));const sel=Selection.findFrom(tr.doc.resolve(from),1,true);if(sel)tr.setSelection(sel);v.dispatch(tr.scrollIntoView());v.focus()}
 const empty=()=>Array.from({length:3},()=>['','','']);
@@ -25,6 +36,11 @@ const empty=()=>Array.from({length:3},()=>['','','']);
 const cellBullet='• ';
 const cellIndent='\u3000';
 const isCellBreak=node=>node.type.name==='hardbreak'||(node.type.name==='html'&&/^<br\b/i.test(node.attrs.value||''));
+// A top-level paragraph made only of raw <br> markers is the blank-line spacer
+// the Markdown format uses between blocks. It needs explicit handling because
+// its content is an inline atom, not an empty text line.
+const isBrHtml=node=>node?.type.name==='html'&&/^<br\s*\/?>$/i.test((node.attrs.value||'').trim());
+const isSpacerParagraph=node=>node?.type.name==='paragraph'&&(node.childCount===0||Array.from({length:node.childCount},(_,i)=>node.child(i)).every(child=>isBrHtml(child)||child.type.name==='hardbreak'||(child.isText&&!child.text.trim())));
 function cellLine(parent,offset){
   let start=0,pos=0,end=parent.content.size;
   for(let i=0;i<parent.childCount;i++){
@@ -281,6 +297,63 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
       if((k==='z'&&e.shiftKey)||(k==='y'&&!e.shiftKey)){e.preventDefault();undo.redo();return true}
     }
     const {selection:s,schema}=v.state,{$from}=s;
+    // Clicking the inline <br> atom itself can select the atom rather than place
+    // a text caret; delete the containing spacer block in that case too.
+    if((e.key==='Backspace'||e.key==='Delete')&&s instanceof NodeSelection){
+      const node=s.node,parent=s.$from;
+      if(node.type.name==='html'&&isBrHtml(node)){
+        if(parent.depth===1&&isSpacerParagraph(parent.parent)&&v.state.doc.childCount>1){
+          const start=parent.before(1),tr=v.state.tr.delete(start,start+parent.parent.nodeSize);
+          const next=Selection.near(tr.doc.resolve(Math.min(start,tr.doc.content.size)),1);
+          if(next)tr.setSelection(next);
+          v.dispatch(tr.scrollIntoView());return true;
+        }
+        if(parent.depth===0){
+          const tr=v.state.tr.delete(s.from,s.to);
+          const next=Selection.near(tr.doc.resolve(Math.min(s.from,tr.doc.content.size)),1);
+          if(next)tr.setSelection(next);
+          v.dispatch(tr.scrollIntoView());return true;
+        }
+      }
+    }
+    // A top-level <br> spacer behaves like a blank line: delete it as a whole
+    // instead of asking ProseMirror to delete an inline atom, which does nothing.
+    if(s.empty&&(e.key==='Backspace'||e.key==='Delete')&&$from.depth===1&&isSpacerParagraph($from.parent)&&v.state.doc.childCount>1){
+      const pos=$from.before(1),tr=v.state.tr.delete(pos,pos+$from.parent.nodeSize);
+      const next=Selection.near(tr.doc.resolve(Math.min(pos,tr.doc.content.size)),1);
+      if(next)tr.setSelection(next);
+      v.dispatch(tr.scrollIntoView());
+      return true;
+    }
+    // Backspace at the start of the block below a spacer removes the spacer.
+    if(e.key==='Backspace'&&s.empty&&$from.parentOffset===0&&$from.depth>0){
+      const topStart=$from.before(1),doc=v.state.doc;
+      const first=Selection.near(doc.resolve(topStart),1);
+      if(first&&first.from===$from.pos){
+        const index=doc.resolve(topStart).index(0),prev=index>0?doc.child(index-1):null;
+        if(prev&&isSpacerParagraph(prev)){
+          const prevStart=topStart-prev.nodeSize,tr=v.state.tr.delete(prevStart,topStart);
+          const next=Selection.near(tr.doc.resolve(prevStart),1);
+          if(next)tr.setSelection(next);
+          v.dispatch(tr.scrollIntoView());
+          return true;
+        }
+      }
+    }
+    // ArrowUp from the first position of a block under a spacer selects the
+    // spacer directly; native caret motion maps the atom-only paragraph back
+    // to the block below it.
+    if(e.key==='ArrowUp'&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey&&s.empty&&$from.depth>0){
+      const topStart=$from.before(1),doc=v.state.doc;
+      const first=Selection.near(doc.resolve(topStart),1);
+      if(first&&first.from===$from.pos){
+        const index=doc.resolve(topStart).index(0),prev=index>0?doc.child(index-1):null;
+        if(prev&&isSpacerParagraph(prev)){
+          v.dispatch(v.state.tr.setSelection(TextSelection.create(doc,topStart-prev.nodeSize+1)).scrollIntoView());
+          return true;
+        }
+      }
+    }
     // Width markers are invisible; keep a plain backspace/delete from eating
     // them (the widths would then be forgotten on the next load).
     if(s.empty&&(e.key==='Backspace'||e.key==='Delete')){
@@ -369,7 +442,7 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
       }else undo?.cursor(sel);
     }else if(!quiet&&!undo?.restoring){undo?.cursor(sel);undo?.separate()}
   }})}));
-  const editor=Editor.make().config(ctx=>{ctx.set(rootCtx,root);ctx.set(defaultValueCtx,initial);ctx.update(editorViewOptionsCtx,opt=>({...opt,editable,attributes:{'aria-label':readOnly?'正文预览（只读）':'Markdown 正文',role:readOnly?'article':'textbox','aria-multiline':'true',spellcheck:'false'},nodeViews:{image:picture,list_item:taskItemView,code_block:codeBlock,table:node=>new TableView(node,matchMedia('(max-width:820px)').matches?80:144),html:htmlView,custom_view:customViewNodeView},markViews:{link:linkMarkView},handleDOMEvents:{beforeinput(v,e){const action=e.inputType==='historyUndo'?'undo':e.inputType==='historyRedo'?'redo':'';if(!action||!undo||!editable())return false;e.preventDefault();undo[action]();return true}},handleKeyDown:key,handlePaste(v,e){if(!editable()||v.state.selection.$from.parent.type.spec.code)return false;let cd=e.clipboardData,f=Array.from(cd?.files||[]).find(f=>f.type.startsWith('image/'));if(f){image(f);return true}let t=cd?.getData('text/plain');if(t?.includes('\t')&&!isInTable(v.state)){let rows=t.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(r=>r.split('\t')),width=Math.max(...rows.map(r=>r.length));makeTable(v,rows.map(r=>Array.from({length:width},(_,i)=>r[i]||'')));return true}return false}}))}).use(commonmark).use(gfm).use(customView).use($inputRule(()=>taskInputRule)).use(mediaGaps).use(imageArrows).use(selectionFormatting).use(handle).use(tableTools).use(tableWidths).use(bridge);
+  const editor=Editor.make().config(ctx=>{ctx.set(rootCtx,root);ctx.set(defaultValueCtx,initial);ctx.update(editorViewOptionsCtx,opt=>({...opt,editable,attributes:{'aria-label':readOnly?'正文预览（只读）':'Markdown 正文',role:readOnly?'article':'textbox','aria-multiline':'true',spellcheck:'false'},nodeViews:{image:picture,list_item:taskItemView,code_block:codeBlock,table:node=>new TableView(node,matchMedia('(max-width:820px)').matches?80:144),html:htmlView,custom_view:customViewNodeView},markViews:{link:linkMarkView},handleDOMEvents:{beforeinput(v,e){const action=e.inputType==='historyUndo'?'undo':e.inputType==='historyRedo'?'redo':'';if(!action||!undo||!editable())return false;e.preventDefault();undo[action]();return true}},handleKeyDown:key,handlePaste(v,e){if(!editable()||v.state.selection.$from.parent.type.spec.code)return false;let cd=e.clipboardData,f=Array.from(cd?.files||[]).find(f=>f.type.startsWith('image/'));if(f){image(f);return true}let t=cd?.getData('text/plain');if(t?.includes('\t')&&!isInTable(v.state)){let rows=t.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(r=>r.split('\t')),width=Math.max(...rows.map(r=>r.length));makeTable(v,rows.map(r=>Array.from({length:width},(_,i)=>r[i]||'')));return true}return false}}))}).use(topLevelBreaks).use(commonmark).use(gfm).use(customView).use($inputRule(()=>taskInputRule)).use(mediaGaps).use(imageArrows).use(selectionFormatting).use(handle).use(tableTools).use(tableWidths).use(bridge);
   await editor.create();editor.action(ctx=>{view=ctx.get(editorViewCtx);parser=ctx.get(parserCtx)});
   quiet=true;try{applyTableWidths(view)}finally{quiet=false}
   if(undo){
