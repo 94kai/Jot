@@ -7,6 +7,7 @@ import {mountEditor} from './writer.js';
 import {editMarkdown} from './source-dialog.js';
 import {openHistory} from './history.js';
 import {pruneUndo} from './undo.js';
+import {mountAi,openAi} from './ai/index.jsx';
 
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function brief(body){const lines=(body||'').split('\n').map(s=>s.trim()).filter(Boolean);for(const line of lines){const text=line.replace(/!\[[^\]]*\]\([^)]*\)/g,'').trim();if(text)return text}return lines.length?'图片':'暂无正文'}
@@ -444,10 +445,11 @@ const nextBtn=x.t==='TODO'&&!x.done?`<button class="iconbtn next-icon" data-next
 const isToday=x.date===localDay(),when=x.date?`${x.date}T${x.time||'09:00'}`:'',dateLabel=x.date?`${dateText(x.date)} ${x.time||'09:00'}`:'设置日期';
 const calendar=icon('<rect x="3" y="4" width="18" height="17" rx="4"/><path d="M3 9h18M7 13h2m2 0h2m2 0h2"/>');
 const focusBtn=`<button type="button" class="iconbtn focus-toggle" data-focus aria-pressed="${focusMode}" aria-label="${focusMode?'退出全屏':'全屏查看'}" title="${focusMode?'退出全屏':'全屏查看'}">${icon(focusShape(focusMode))}</button>`;
+const aiBtn=`<button type="button" class="iconbtn ai-item" data-ai-item aria-label="和 AI 聊这条" title="和 AI 聊这条">${icon('<path d="M12 3.5 13.9 9l5.6 1.9-5.6 1.9L12 18.5l-1.9-5.7L4.5 10.9 10.1 9z"/>')}</button>`;
 const priorityMenu=x.t==='TODO'?`<details class="priority-control"><summary class="iconbtn" aria-label="${x.p||'无'}优先级，选择优先级" title="${x.p||'无'}优先级">${flag(x.p)}</summary><div class="action-menu">${[...pr,''].map(p=>`<button data-priority="${p}" aria-pressed="${p===x.p}">${flag(p)}${p||'无'}优先级${p===x.p?' ✓':''}</button>`).join('')}</div></details>`:'';
 const menuTools=x.t==='TODO'?`<div class="menu-tools"><div class="menu-priority" role="group" aria-label="优先级">${[...pr,''].map(p=>`<button type="button" data-priority="${p}" aria-pressed="${p===x.p}" class="${p===x.p?'sel':''}" title="${p||'无'}优先级">${flag(p)}<span>${p||'无'}</span></button>`).join('')}</div>${x.done?'':`<button type="button" data-next aria-pressed="${x.next}" class="menu-next">${star(x.next)}<span>${x.next?'移出接下来':'加入接下来'}</span></button>`}</div>`:'';
 const tocHTML=`<div class="toc-control" hidden><button type="button" class="iconbtn toc-toggle" data-toc-toggle aria-expanded="false" aria-controls="toc-menu" aria-label="目录" title="目录">${icon(tocIcon)}</button><nav class="toc-menu" id="toc-menu" aria-label="正文目录" hidden></nav></div>`;
-$('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${back}<div class="meta"><span class="crumb">${check}<label class="group-picker"><span aria-hidden="true">${esc(x.g||'未分组')}</span><select id="grp" aria-label="所属分组" title="更改分组">${opts(x.t==='TODO'?groups.todo:groups.note,x.g,'未分组')}</select></label></span><label class="date-control ${isToday?'is-today':''}" title="设置日期和时间，到点会推送到手机">${calendar}<span class="date-text">${esc(dateLabel)}</span><input id="when" type="datetime-local" step="60" aria-label="设置日期和时间" value="${esc(when)}"></label></div><div class="detail-actions">${priorityMenu}${nextBtn}${tocHTML}${focusBtn}<details><summary class="iconbtn" aria-label="更多条目操作" title="更多操作">${icon('<circle cx="12" cy="12" r="9"/><g fill="currentColor" stroke="none"><circle cx="8" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="16" cy="12" r="1.2"/></g>')}</summary><div class="action-menu">${menuTools}<button data-info>详情</button><button data-history>历史版本</button><button data-source>显示 Markdown</button>${served?'<button data-share>分享链接…</button>':''}<button data-convert>转为${x.t==='TODO'?'笔记':'待办'}</button><button data-delete-item>删除${x.t==='TODO'?'待办':'笔记'}…</button></div></details></div></header>
+$('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${back}<div class="meta"><span class="crumb">${check}<label class="group-picker"><span aria-hidden="true">${esc(x.g||'未分组')}</span><select id="grp" aria-label="所属分组" title="更改分组">${opts(x.t==='TODO'?groups.todo:groups.note,x.g,'未分组')}</select></label></span><label class="date-control ${isToday?'is-today':''}" title="设置日期和时间，到点会推送到手机">${calendar}<span class="date-text">${esc(dateLabel)}</span><input id="when" type="datetime-local" step="60" aria-label="设置日期和时间" value="${esc(when)}"></label></div><div class="detail-actions">${priorityMenu}${nextBtn}${aiBtn}${tocHTML}${focusBtn}<details><summary class="iconbtn" aria-label="更多条目操作" title="更多操作">${icon('<circle cx="12" cy="12" r="9"/><g fill="currentColor" stroke="none"><circle cx="8" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="16" cy="12" r="1.2"/></g>')}</summary><div class="action-menu">${menuTools}<button data-info>详情</button><button data-history>历史版本</button><button data-source>显示 Markdown</button>${served?'<button data-share>分享链接…</button>':''}<button data-convert>转为${x.t==='TODO'?'笔记':'待办'}</button><button data-delete-item>删除${x.t==='TODO'?'待办':'笔记'}…</button></div></details></div></header>
 <article><h1 class="${x.t==='TODO'?'task-title':''}"><input class="titlefield" aria-label="标题" value="${esc(x.title)}"></h1>
 <div class="doc-times" aria-label="创建和修改时间">${docTimesHTML(x)}</div>
 <div class="writing-area"><div id="writer"></div></div></article>`;const host=$('#writer');try{const w=await mountEditor(host,x.body,pic,body=>{
@@ -456,6 +458,7 @@ $('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${
   buildToc();
 },toast,{canWrite:()=>n===epoch&&canWrite('body'),undoId:x.id});if(n!==epoch){w.destroy();return}writer=w;writer.refreshAccess();buildToc()}catch(err){console.error(err);if(n===epoch)host.textContent='编辑器未能启动：'+err.message}}
 document.addEventListener('click',async e=>{if(tocOpen&&!e.target.closest('.toc-control'))setTocOpen(false);const menu=e.target.closest('details');document.querySelectorAll('.detail-actions details[open]').forEach(m=>{if(m!==menu)m.open=false});let b=e.target.closest('button');if(!b)return;const d=b.dataset;if(menu)menu.open=false;
+if('aiItem' in d){const x=chosen();if(x)openAi({kind:'item',id:x.id,title:x.title,type:x.t});return}
 if(b.matches(writeControls)&&!canEdit()){toast(lockedHint);return}
 if('trashItem' in d){trashSel=+d.trashItem;page('detail');render();return}
 if('trashRestore' in d){void restoreTrash(+d.trashRestore);return}
@@ -578,6 +581,15 @@ async function pasteImages(files){
   quickAdd(composeInput.value.trim(),keys.map(k=>`![](${k})`).join('\n\n'));
   composeInput.value='';updateComposer();
 }
+$('#ai-open')?.addEventListener('click',()=>openAi({kind:'global'}));
+mountAi({
+  async flushItem(id){
+    const item=items.find(candidate=>candidate.id===id);
+    if(!item)throw Error('条目不存在');
+    if(shown?.id===id){writer?.flush();commitTitle();}
+    if(served&&api)await api.syncPending(id);
+  }
+});
 if(served){setupDeviceSettings(toast);items.length=0;$('.app').inert=true;connect(items,ids=>{$('.app').inert=false;render(ids);focusOnReturn()},groups,settleInput).then(service=>{
   api=service;api.onAccessChange?.(()=>{applyAccess();focusOnReturn()});applyAccess();focusOnReturn();
 })}else{render();focusOnReturn()}

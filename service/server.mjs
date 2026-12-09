@@ -1,5 +1,6 @@
 import {defaultGroups,validGroup,splitLegacyGroups} from '../shared/groups.js';
 import {startReminders} from './reminders.mjs';
+import {handleAi} from './ai.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
@@ -224,6 +225,7 @@ try{
   }
   const cookie=(req.headers.cookie||'').match(/(?:^|;\s*)jot=([a-f0-9]{48})\.([a-f0-9]{64})(?:;|$)/);
   if(!(cookie&&equal(cookie[2],sign(cookie[1])))&&!equal(req.headers.authorization,'Bearer '+secret))fail(401,'需要连接 Jot');
+  if(url.startsWith('/api/ai/'))return handleAi(req,res,req.url,root);
   if(url==='/api/sync'&&req.method==='GET'){
     const since=new URLSearchParams(req.url.slice(url.length+1)).get('since');
     const {page,reason}=syncSince(since),summary=syncSummary(req,since,page,reason);
