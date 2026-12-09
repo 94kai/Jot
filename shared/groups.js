@@ -1,6 +1,6 @@
 export const defaultGroups=['生活手记','工作','灵感'];
 export const notePathSep=' / ';
-const reserved=new Set(['所有','接下来','未分组','所有分组','所有笔记','直属笔记','待办','笔记','优先级','高','中','低','高优先级','中优先级','低优先级']);
+const reserved=new Set(['所有','接下来','未分组','收件箱','所有分组','所有笔记','直属笔记','待办','笔记','优先级','高','中','低','高优先级','中优先级','低优先级']);
 export function validGroup(s){return typeof s==='string'&&s===s.trim()&&s.length>0&&s.length<=32&&!/[\u0000-\u001f\u007f/]/.test(s)&&!reserved.has(s)}
 export function validNoteGroup(s){if(typeof s!=='string')return false;const parts=s.split(notePathSep);return parts.length>=1&&parts.length<=2&&parts.every(validGroup)}
 export const noteParent=s=>String(s).split(notePathSep)[0];

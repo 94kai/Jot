@@ -38,11 +38,11 @@ export function groupDialog(sets,initial,change){
       li.append(text,box);ul.append(li);
     };
     if(type==='todo'){
-      sets.todo.forEach((name,i)=>row(name,'',i>0,i<sets.todo.length-1,`删除待办分组 ${name}`,`删除待办分组「${name}」？其中的待办会移到未分组，不会被删除。`));
+      sets.todo.forEach((name,i)=>row(name,'',i>0,i<sets.todo.length-1,`删除待办分组 ${name}`,`删除待办分组「${name}」？其中的待办会移到收件箱，不会被删除。`));
     }else{
       const list=tops();
       list.forEach((top,i)=>{
-        row(top,top,i>0,i<list.length-1,`删除一级分类 ${top}`,`删除一级分类「${top}」？其下二级分类会一起删除，笔记会移到未分组。`);
+        row(top,top,i>0,i<list.length-1,`删除一级分类 ${top}`,`删除一级分类「${top}」？其下二级分类会一起删除，笔记会移到收件箱。`);
         const siblings=subs(top);
         siblings.forEach((path,k)=>row(path,top,k>0,k<siblings.length-1,`删除二级分类 ${path}`,`删除二级分类「${path}」？其中的笔记会移到「${top}」的直属笔记。`));
       });
