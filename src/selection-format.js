@@ -87,38 +87,77 @@ function isSafeHref(href) {
 }
 const safeHref = (href) => (isSafeHref(href) ? String(href || '').trim() : '');
 
-// Mark view so a link shows an edit button on hover without breaking typing.
-export function linkMarkView(mark, view) {
+// Render a link with no extra DOM inside its anchor. Content lives directly in
+// the anchor so native caret motion (and arrow keys) crosses the link normally;
+// the edit affordance is a floating button instead of a child of the link.
+export function linkMarkView(mark) {
   const dom = document.createElement('a');
-  const contentDOM = document.createElement('span');
-  contentDOM.className = 'link-content';
-  const edit = document.createElement('button');
-  edit.type = 'button';
-  edit.className = 'link-edit';
-  edit.textContent = '\u270e';
-  edit.title = '编辑链接';
-  edit.setAttribute('aria-label', '编辑链接');
-  dom.append(contentDOM, edit);
+  dom.dataset.jotLink = '';
   const sync = (next) => {
-    dom.href = safeHref(next.attrs.href);
-    dom.title = next.attrs.title || '';
+    const href = safeHref(next.attrs.href);
+    if (href) dom.setAttribute('href', href); else dom.removeAttribute('href');
+    if (next.attrs.title) dom.title = next.attrs.title; else dom.removeAttribute('title');
   };
   sync(mark);
-  edit.onmousedown = (e) => { e.preventDefault(); e.stopPropagation(); };
-  edit.onclick = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const from = view.posAtDOM(dom, 0);
-    const text = contentDOM.textContent || '';
-    linkDialog(view, from, from + text.length, text, mark.attrs.href || '', true);
-  };
-  return {
-    dom,
-    contentDOM,
-    update(next) { sync(next); return true; },
-    ignoreMutation(m) { return m.type !== 'selection'; },
-  };
+  return { dom, update(next) { sync(next); return true; } };
 }
+
+const linkTools=$prose(()=>new Plugin({view(view){
+  const edit=document.createElement('button');
+  edit.type='button';edit.className='link-edit-float';edit.title='编辑链接';edit.setAttribute('aria-label','编辑链接');edit.textContent='\u270e';edit.hidden=true;document.body.append(edit);
+  let anchor=null,hideTimer=0;
+  const hide=()=>{clearTimeout(hideTimer);hideTimer=0;anchor=null;edit.hidden=true};
+  const scheduleHide=()=>{clearTimeout(hideTimer);hideTimer=setTimeout(()=>{if(!edit.matches(':hover'))hide()},240)};
+  const show=link=>{
+    anchor=link;clearTimeout(hideTimer);hideTimer=0;
+    const rect=link.getBoundingClientRect();
+    if(!rect.width)return;
+    edit.style.left=Math.max(8,Math.min(innerWidth-8,rect.left+rect.width/2))+'px';
+    edit.style.top=Math.max(8,rect.top-30)+'px';
+    edit.hidden=false;
+  };
+  const over=event=>{
+    if(!view.editable)return hide();
+    const link=event.target.closest?.('a[href],a[data-jot-link]');
+    if(!link||!view.dom.contains(link)||link===anchor)return;
+    show(link);
+  };
+  const out=event=>{
+    if(!anchor)return;
+    if(event.relatedTarget&&(anchor.contains(event.relatedTarget)||edit.contains(event.relatedTarget)))return;
+    scheduleHide();
+  };
+  const scroll=()=>hide();
+  view.dom.addEventListener('pointerover',over);
+  view.dom.addEventListener('pointerout',out);
+  view.dom.addEventListener('mouseleave',scheduleHide);
+  edit.addEventListener('pointerenter',()=>{clearTimeout(hideTimer);hideTimer=0});
+  edit.addEventListener('pointerleave',scheduleHide);
+  edit.addEventListener('mousedown',event=>event.preventDefault());
+  edit.addEventListener('click',event=>{
+    event.preventDefault();event.stopPropagation();
+    if(!anchor)return;
+    const link=anchor,text=link.textContent||'',href=link.getAttribute('href')||'';
+    let from=0;
+    try{from=view.posAtDOM(link,0)}catch{hide();return}
+    hide();
+    linkDialog(view,from,from+text.length,text,href,true);
+  });
+  window.addEventListener('scroll',scroll,true);
+  window.addEventListener('resize',scroll);
+  return {
+    update(_current,prev){if(prev.doc!==view.state.doc)hide()},
+    destroy(){
+      clearTimeout(hideTimer);
+      window.removeEventListener('scroll',scroll,true);
+      window.removeEventListener('resize',scroll);
+      view.dom.removeEventListener('pointerover',over);
+      view.dom.removeEventListener('pointerout',out);
+      view.dom.removeEventListener('mouseleave',scheduleHide);
+      edit.remove();
+    },
+  };
+}}));
 
 const formats=[['strong','加粗','B'],['emphasis','斜体','I'],['strike_through','删除线','S'],['jotUnderline','下划线','U'],['link','链接',linkGlyph]];
 const bubble=$prose(()=>new Plugin({view(view){
@@ -140,4 +179,4 @@ const bubble=$prose(()=>new Plugin({view(view){
   window.addEventListener('scroll',schedule,{...opts,capture:true});window.addEventListener('resize',schedule,opts);
   return {update:schedule,destroy(){events.abort();cancelAnimationFrame(frame);menu.remove()}};
 }}));
-export const selectionFormatting=[...underlineSyntax,...underline,bubble];
+export const selectionFormatting=[...underlineSyntax,...underline,bubble,linkTools];

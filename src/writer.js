@@ -1,4 +1,5 @@
 import { mediaGaps } from './media-gaps.js';
+import { imageArrows } from './image-nav.js';
 import {taskInputRule,taskItemView} from './task-list.js';
 import { selectionFormatting, linkMarkView } from "./selection-format.js";
 import { blockHandlePlugin } from './block-handle.js';
@@ -8,7 +9,7 @@ import { customView, customViewNodeView, insertCustomView, insertCustomViewAt } 
 import { Editor, rootCtx, defaultValueCtx, editorViewCtx, parserCtx, serializerCtx, editorViewOptionsCtx } from '@milkdown/kit/core';
 import { commonmark } from '@milkdown/kit/preset/commonmark';
 import { gfm } from '@milkdown/kit/preset/gfm';
-import { Plugin, Selection, TextSelection } from '@milkdown/kit/prose/state';
+import { NodeSelection, Plugin, Selection, TextSelection } from '@milkdown/kit/prose/state';
 import { TableView, addRowAfter, addColumnAfter, deleteColumn, deleteRow, isInTable } from '@milkdown/kit/prose/tables';
 import { $inputRule, $prose } from '@milkdown/kit/utils';
 import { liftListItem } from '@milkdown/kit/prose/schema-list';
@@ -69,10 +70,48 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
     function displayWidth(w){dom.style.width=w?w+'%':'';dom.classList.toggle('sized',Boolean(w))}
     displayWidth(width);
     grip.className='picresize';grip.title='拖动调整大小，双击恢复原尺寸';
-    img.tabIndex=0;img.setAttribute('aria-label',(img.alt||'图片')+'，选中后可拖动缩放，⌘C 复制');
-    img.onclick=()=>img.focus({preventScroll:true});
+    function placeCaret(side){
+      if(!editable())return false;
+      let pos;
+      try{pos=getPos()}catch{return false}
+      if(typeof pos!=='number')return false;
+      const at=side<0?pos:pos+node.nodeSize;
+      editorView.dispatch(editorView.state.tr.setSelection(TextSelection.create(editorView.state.doc,at)).scrollIntoView());
+      editorView.focus();
+      return true;
+    }
+    function selectImage(){
+      if(!editable())return false;
+      let pos;
+      try{pos=getPos()}catch{return false}
+      if(typeof pos!=='number')return false;
+      editorView.dispatch(editorView.state.tr.setSelection(NodeSelection.create(editorView.state.doc,pos)).scrollIntoView());
+      img.focus({preventScroll:true});
+      return true;
+    }
+    function removeImage(){
+      if(!editable())return false;
+      let pos;
+      try{pos=getPos()}catch{return false}
+      if(typeof pos!=='number')return false;
+      editorView.dispatch(editorView.state.tr.delete(pos,pos+node.nodeSize).scrollIntoView());
+      editorView.focus();
+      return true;
+    }
+    img.tabIndex=0;img.setAttribute('aria-label',(img.alt||'图片')+(readOnly?'，只读':'，选中后可按 Delete 删除，←/→ 或左右边缘可放置光标，可拖动缩放，⌘C 复制'));
+    img.onclick=e=>{
+      const rect=img.getBoundingClientRect(),edge=Math.min(14,Math.max(6,rect.width*0.12));
+      if(e.detail>0&&rect.width>32&&(e.clientX<rect.left+edge||e.clientX>rect.right-edge)&&placeCaret(e.clientX<rect.left+edge?-1:1))return;
+      if(!selectImage())img.focus({preventScroll:true});
+    };
     img.onkeydown=e=>{
-      if((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='c'){e.preventDefault();e.stopPropagation();void copyImage()}
+      if((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='c'){e.preventDefault();e.stopPropagation();void copyImage();return}
+      if(!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){
+        if(placeCaret(e.key==='ArrowLeft'?-1:1)){e.preventDefault();e.stopPropagation()}
+        return;
+      }
+      if(e.key!=='Delete'&&e.key!=='Backspace')return;
+      if(removeImage()){e.preventDefault();e.stopPropagation()}
     };
     // A click on a non-focusable surface must also dismiss the tools.
     const outside=e=>{const active=document.activeElement;if(dom.contains(active)&&!dom.contains(e.target))active.blur()};
@@ -330,7 +369,7 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
       }else undo?.cursor(sel);
     }else if(!quiet&&!undo?.restoring){undo?.cursor(sel);undo?.separate()}
   }})}));
-  const editor=Editor.make().config(ctx=>{ctx.set(rootCtx,root);ctx.set(defaultValueCtx,initial);ctx.update(editorViewOptionsCtx,opt=>({...opt,editable,attributes:{'aria-label':readOnly?'正文预览（只读）':'Markdown 正文',role:readOnly?'article':'textbox','aria-multiline':'true',spellcheck:'false'},nodeViews:{image:picture,list_item:taskItemView,code_block:codeBlock,table:node=>new TableView(node,matchMedia('(max-width:820px)').matches?80:144),html:htmlView,custom_view:customViewNodeView},markViews:{link:linkMarkView},handleDOMEvents:{beforeinput(v,e){const action=e.inputType==='historyUndo'?'undo':e.inputType==='historyRedo'?'redo':'';if(!action||!undo||!editable())return false;e.preventDefault();undo[action]();return true}},handleKeyDown:key,handlePaste(v,e){if(!editable()||v.state.selection.$from.parent.type.spec.code)return false;let cd=e.clipboardData,f=Array.from(cd?.files||[]).find(f=>f.type.startsWith('image/'));if(f){image(f);return true}let t=cd?.getData('text/plain');if(t?.includes('\t')&&!isInTable(v.state)){let rows=t.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(r=>r.split('\t')),width=Math.max(...rows.map(r=>r.length));makeTable(v,rows.map(r=>Array.from({length:width},(_,i)=>r[i]||'')));return true}return false}}))}).use(commonmark).use(gfm).use(customView).use($inputRule(()=>taskInputRule)).use(mediaGaps).use(selectionFormatting).use(handle).use(tableTools).use(tableWidths).use(bridge);
+  const editor=Editor.make().config(ctx=>{ctx.set(rootCtx,root);ctx.set(defaultValueCtx,initial);ctx.update(editorViewOptionsCtx,opt=>({...opt,editable,attributes:{'aria-label':readOnly?'正文预览（只读）':'Markdown 正文',role:readOnly?'article':'textbox','aria-multiline':'true',spellcheck:'false'},nodeViews:{image:picture,list_item:taskItemView,code_block:codeBlock,table:node=>new TableView(node,matchMedia('(max-width:820px)').matches?80:144),html:htmlView,custom_view:customViewNodeView},markViews:{link:linkMarkView},handleDOMEvents:{beforeinput(v,e){const action=e.inputType==='historyUndo'?'undo':e.inputType==='historyRedo'?'redo':'';if(!action||!undo||!editable())return false;e.preventDefault();undo[action]();return true}},handleKeyDown:key,handlePaste(v,e){if(!editable()||v.state.selection.$from.parent.type.spec.code)return false;let cd=e.clipboardData,f=Array.from(cd?.files||[]).find(f=>f.type.startsWith('image/'));if(f){image(f);return true}let t=cd?.getData('text/plain');if(t?.includes('\t')&&!isInTable(v.state)){let rows=t.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(r=>r.split('\t')),width=Math.max(...rows.map(r=>r.length));makeTable(v,rows.map(r=>Array.from({length:width},(_,i)=>r[i]||'')));return true}return false}}))}).use(commonmark).use(gfm).use(customView).use($inputRule(()=>taskInputRule)).use(mediaGaps).use(imageArrows).use(selectionFormatting).use(handle).use(tableTools).use(tableWidths).use(bridge);
   await editor.create();editor.action(ctx=>{view=ctx.get(editorViewCtx);parser=ctx.get(parserCtx)});
   quiet=true;try{applyTableWidths(view)}finally{quiet=false}
   if(undo){
