@@ -297,11 +297,11 @@ try{
     if(x&&typeof x.time!=='string')x.time='';
     if(x&&x.date&&!x.time)x.time='09:00';
     const sets=catalog();
-    if(!x||!Number.isSafeInteger(id)||x.id!==id||!Number.isInteger(x.rev)||!['TODO','笔记'].includes(x.t)||!['','中','高','低'].includes(x.p)||(x.g!==''&&!sets[x.t==='TODO'?'todo':'note'].includes(x.g))||typeof x.title!=='string'||typeof x.body!=='string'||!['done','next'].every(k=>typeof x[k]==='boolean')||!Number.isFinite(x.no)||typeof x.date!=='string'||!/^$|^\d{4}-\d{2}-\d{2}$/.test(x.date)||!/^$|^([01]\d|2[0-3]):[0-5]\d$/.test(x.time))fail(400,'条目格式错误');
+    if(!x||!Number.isSafeInteger(id)||x.id!==id||!Number.isInteger(x.rev)||!['TODO','笔记'].includes(x.t)||!['','中','高','低'].includes(x.p)||(x.g!==''&&!sets[x.t==='TODO'?'todo':'note'].includes(x.g))||typeof x.title!=='string'||typeof x.body!=='string'||!['done','next'].every(k=>typeof x[k]==='boolean')||(x.doneAt!==undefined&&x.doneAt!==''&&(typeof x.doneAt!=='string'||!Number.isFinite(Date.parse(x.doneAt))))||!Number.isFinite(x.no)||typeof x.date!=='string'||!/^$|^\d{4}-\d{2}-\d{2}$/.test(x.date)||!/^$|^([01]\d|2[0-3]):[0-5]\d$/.test(x.time))fail(400,'条目格式错误');
     const prev=fs.existsSync(notePath(id))?read(id):null;
     if((prev?.rev??0)!==x.rev||(!prev&&fs.existsSync(trashPath(id))))return send(409,{current:prev});
-    if(x.next&&(x.done||x.t!=='TODO'||all().filter(y=>y.next&&y.id!==id).length>=3))fail(422,'接下来最多三条未完成待办');
-    const meta=Object.fromEntries(['id','t','title','g','p','date','time','done','next','no'].map(k=>[k,x[k]]));const now=new Date().toISOString();meta.createdAt=prev?.createdAt||(Number.isFinite(Date.parse(x.createdAt))?new Date(x.createdAt).toISOString():now);meta.updatedAt=Number.isFinite(Date.parse(x.updatedAt))?new Date(x.updatedAt).toISOString():now;meta.rev=x.rev+1;
+    if(x.next&&(x.done||x.t!=='TODO'||all().filter(y=>y.next&&!y.done&&y.id!==id).length>=3))fail(422,'接下来最多三条未完成待办');
+    const meta=Object.fromEntries(['id','t','title','g','p','date','time','done','doneAt','next','no'].map(k=>[k,x[k]]));if(x.doneAt===undefined&&prev?.doneAt)meta.doneAt=prev.doneAt;if(!x.done)meta.doneAt='';const now=new Date().toISOString();meta.createdAt=prev?.createdAt||(Number.isFinite(Date.parse(x.createdAt))?new Date(x.createdAt).toISOString():now);meta.updatedAt=Number.isFinite(Date.parse(x.updatedAt))?new Date(x.updatedAt).toISOString():now;meta.rev=x.rev+1;
     writeNote(meta,x.body,prev);logChange(id);audit(prev?'update':'create',id,meta.rev);return send(200,{rev:meta.rev})}
   const file=url.match(/^\/api\/assets\/([a-f0-9-]{36}\.([a-z]+))$/);if(file&&Object.hasOwn(mime,file[2])){const dest=path.join(assets,file[1]);if(req.method==='GET'&&fs.existsSync(dest))return send(200,fs.readFileSync(dest),mime[file[2]]);if(req.method==='PUT'){const b=await bytes(req,20*1024*1024);if(!fs.existsSync(dest))atomic(dest,b);else if(!fs.readFileSync(dest).equals(b))fail(409,'附件名称冲突');return send(200,{ok:true})}}
   fail(404,'未找到资源');

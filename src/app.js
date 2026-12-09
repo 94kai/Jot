@@ -12,7 +12,7 @@ import {mountAi,openAi} from './ai/index.jsx';
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function brief(body){const lines=(body||'').split('\n').map(s=>s.trim()).filter(Boolean);for(const line of lines){const text=line.replace(/!\[[^\]]*\]\([^)]*\)/g,'').trim();if(text)return text}return lines.length?'图片':'暂无正文'}
 const groups={todo:[...defaultGroups],note:[...defaultGroups]},pr=['高','中','低'],items=[];let id=0;
-function add(o){const now=new Date().toISOString();items.push(Object.assign({id:served?newID():++id,t:'TODO',title:'',g:'',p:'',body:'',date:'',time:'',done:false,next:false,no:0,createdAt:now,updatedAt:now},o));return items.at(-1)}
+function add(o){const now=new Date().toISOString();items.push(Object.assign({id:served?newID():++id,t:'TODO',title:'',g:'',p:'',body:'',date:'',time:'',done:false,doneAt:'',next:false,no:0,createdAt:now,updatedAt:now},o));return items.at(-1)}
 const hero=add({t:'笔记',title:'周末逛书店',g:groups.note[0],body:'周六留半天给书店。不赶场，先去街角翻翻新到的摄影集。\n\n![书展海报](paper-walk.png)\n\n## 行程草案\n| 时间 | 地点 | 想看 |\n| --- | --- | --- |\n| 10:00 | 街角书店 | 摄影集 |\n| 14:00 | 独立书展 | 手工装帧 |'});
 add({t:'TODO',title:'确认书展开放时间',g:groups.todo[0],p:'高',date:'2026-12-05',time:'09:00',body:'出发前看一下周末场次，再把地址发给朋友。',next:true,no:1});
 add({t:'笔记',title:'十二月的阅读清单',g:groups.note[0],body:'把最近想读的散文和摄影书放在一起。'});
@@ -43,7 +43,7 @@ let trash=[],trashSel=0,trashState='idle',trashLoading=false,trashBusy=false;
 const linkedParam=Number(new URLSearchParams(location.search).get('item'));
 let linkedPending=Number.isSafeInteger(linkedParam)&&linkedParam>0?linkedParam:0;
 const nextCount=()=>items.filter(x=>x.next&&!x.done).length;
-const activePriority=x=>x.t==='TODO'?x.p:'';
+const effectivePriority=x=>x.t==='TODO'?(x.next&&!x.done?'接下来':x.p||''):'';
 const match=(x,v)=>{
   if(v==='所有')return x.t==='TODO';
   if(v==='已完成')return x.t==='TODO'&&x.done;
@@ -61,16 +61,20 @@ const byType=(x,v=view)=>{
   return x.t!=='TODO'||!isTodoView(v)||v==='已完成'||completedShown()||!x.done;
 };
 const modifiedAt=x=>Date.parse(x.updatedAt)||0;
-const priorityRank=x=>{const i=pr.indexOf(x.p);return i<0?pr.length:i};
+const completedAt=x=>x.doneAt||x.updatedAt||'';
+const completedSort=x=>Date.parse(completedAt(x))||0;
+const priorityRank=x=>{if(x.t==='TODO'&&x.next&&!x.done)return -1;const i=pr.indexOf(x.p);return i<0?pr.length:i};
 const plannedAt=x=>{if(!x.date)return Infinity;const t=Date.parse(`${x.date}T${x.time||'09:00'}`);return Number.isFinite(t)?t:Infinity};
 const todoOrder=(m,n)=>{
   const p=priorityRank(m)-priorityRank(n);if(p)return p;
+  if(m.t==='TODO'&&n.t==='TODO'&&m.next&&n.next){const d=(m.no||0)-(n.no||0);if(d)return d}
   const a=plannedAt(m),b=plannedAt(n);if(a!==b)return a<b?-1:1;
   return modifiedAt(n)-modifiedAt(m);
 };
 const visible=()=>{
   const a=items.filter(x=>byType(x)&&(query?(x.title+' '+x.body).toLowerCase().includes(query.toLowerCase()):match(x,view)));
   if(view==='接下来'&&!query)return a.sort((m,n)=>m.no-n.no);
+  if(view==='已完成'&&!query)return a.sort((m,n)=>completedSort(n)-completedSort(m));
   if(query?filter==='笔记':isNoteView(view))return a.sort((m,n)=>modifiedAt(n)-modifiedAt(m));
   if(query?filter==='TODO':isTodoView(view))return a.sort(todoOrder);
   return a;
@@ -105,6 +109,7 @@ const noteIcons={
 };
 const countFor=v=>items.filter(x=>match(x,v)&&(v==='已完成'||!isTodoView(v)||completedShown()||x.t!=='TODO'||!x.done)).length;
 function nav(v,ic){return `<button class="nav ${view===v&&!query?'active':''}" data-view="${esc(v)}">${ic?`<span class="ic">${ic}</span>`:''}<span class="nav-label">${esc(v)}</span><span class="num">${countFor(v)}</span></button>`}
+const sideAdd=(type,label)=>`<button type="button" class="side-add" data-groups data-group-type="${type}" aria-label="管理${label}分组" title="管理${label}分组"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button>`;
 const icon=(shape,fill='none')=>`<svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="${fill}">${shape}</svg>`;
 const flag=p=>`<span class="flag" data-level="${p}">${icon('<path d="M5 21V3m0 1h14l-3 5 3 5H5z"/>',p?'currentColor':'none')}</span>`;
 const star=active=>icon('<path d="m12 3 2.8 5.7 6.3.9-4.55 4.45 1.08 6.28L12 17.36l-5.63 2.97 1.08-6.28L2.9 9.6l6.3-.9z"/>',active?'currentColor':'none');
@@ -129,7 +134,9 @@ function modifiedText(x){
 }
 const createdIcon=icon('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.6V12l3.1 1.9"/>');
 const editedIcon=icon('<path d="M4 20h4.2L20 8.2a2.2 2.2 0 0 0-3.1-3.1L5 17v3z"/><path d="m13.8 6.5 3.7 3.7"/>');
-function docTimesHTML(x){return `<span class="doc-time" title="创建时间">${createdIcon}<span class="vh">创建于</span>${esc(docTime(x.createdAt))}</span><span class="doc-time" title="最后修改">${editedIcon}<span class="vh">最后修改</span>${esc(modifiedText(x))}</span>`}
+const completedIcon=icon('<circle cx="12" cy="12" r="8.5"/><path d="m8 12.1 2.6 2.5 5.3-5.2"/>');
+const doneIcon=icon('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.4V12l3.2 2" stroke-linecap="round"/>');
+function docTimesHTML(x){return `<span class="doc-time" title="创建时间">${createdIcon}<span class="vh">创建于</span>${esc(docTime(x.createdAt))}</span><span class="doc-time" title="最后修改">${editedIcon}<span class="vh">最后修改</span>${esc(modifiedText(x))}</span>`+(x.done&&completedAt(x)?`<span class="doc-time" title="完成时间">${completedIcon}<span class="vh">完成于</span>${esc(docTime(completedAt(x)))}</span>`:'')}
 function updateDocTimes(){const el=document.querySelector('.doc-times');if(!el||!shown)return;const html=docTimesHTML(shown);if(el.innerHTML!==html)el.innerHTML=html}
 const dayKey=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 function deletedLabel(iso){
@@ -139,6 +146,15 @@ function deletedLabel(iso){
   const y=new Date();y.setDate(y.getDate()-1);
   if(dayKey(d)===dayKey(y))return `昨天 ${hm}`;
   return `${d.getFullYear()===new Date().getFullYear()?'':d.getFullYear()+'年'}${d.getMonth()+1}月${d.getDate()}日 ${hm}`;
+}
+const weekCN=['周日','周一','周二','周三','周四','周五','周六'];
+function doneClock(iso){const d=new Date(iso);if(!Number.isFinite(d.getTime()))return '';return `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`}
+function doneDayLabel(iso){
+  const d=new Date(iso);if(!Number.isFinite(d.getTime()))return '时间未知';
+  const key=dayKey(d),today=localDay(),y=new Date();y.setDate(y.getDate()-1);
+  if(key===today)return '今天，'+weekCN[d.getDay()];
+  if(key===dayKey(y))return '昨天，'+weekCN[d.getDay()];
+  return `${d.getFullYear()===new Date().getFullYear()?'':d.getFullYear()+'年'}${d.getMonth()+1}月${d.getDate()}日，${weekCN[d.getDay()]}`;
 }
 function expiryLabel(iso){
   const at=Date.parse(iso);if(!Number.isFinite(at))return '即将清除';
@@ -209,15 +225,17 @@ async function shareDialog(x){
   dlg.showModal();
   paint(info);
 }
-function showInfo(x){const dlg=document.createElement('dialog');dlg.className='item-info';dlg.setAttribute('aria-label','条目详情');dlg.innerHTML=`<h3>详情</h3><dl><dt>计划时间</dt><dd>${x.date?esc(dateText(x.date)+' '+(x.time||'09:00')):'未设置'}</dd><dt>创建时间</dt><dd>${esc(timeLabel(x.createdAt))}</dd><dt>最后编辑时间</dt><dd>${esc(timeLabel(x.updatedAt,x.updated))}</dd></dl><button autofocus>关闭</button>`;document.body.append(dlg);dlg.querySelector('button').onclick=()=>dlg.close();dlg.onclose=()=>dlg.remove();dlg.showModal()}
-function row(x){let lead=x.t==='TODO'?`<input aria-label="切换任务完成状态" type="checkbox" data-check="${x.id}" ${x.done?'checked':''}>`:`<span class="noteicon">${typeIcon(false)}</span>`;if(view==='接下来'&&!query)lead=`<span class="rank">${x.no}</span>`+lead;const hideGroup=!query&&((view==='所有'&&todoLayout==='grouped')||view==='所有分组'||view==='未分组'||(isNoteView(view)&&view===x.g));const meta=[
-  activePriority(x)?`<span class="row-marker" role="img" aria-label="${esc(x.p)}优先级" title="${esc(x.p)}优先级">${flag(x.p)}</span>`:'',
-  x.t==='TODO'&&x.next&&!x.done?`<span class="row-marker row-next" role="img" aria-label="接下来" title="接下来">${star(true)}</span>`:'',
-  rowDate(x),
+function showInfo(x){const dlg=document.createElement('dialog');dlg.className='item-info';dlg.setAttribute('aria-label','条目详情');dlg.innerHTML=`<h3>详情</h3><dl><dt>计划时间</dt><dd>${x.date?esc(dateText(x.date)+' '+(x.time||'09:00')):'未设置'}</dd>${x.done?`<dt>完成时间</dt><dd>${esc(timeLabel(completedAt(x)))}</dd>`:''}<dt>创建时间</dt><dd>${esc(timeLabel(x.createdAt))}</dd><dt>最后编辑时间</dt><dd>${esc(timeLabel(x.updatedAt,x.updated))}</dd></dl><button autofocus>关闭</button>`;document.body.append(dlg);dlg.querySelector('button').onclick=()=>dlg.close();dlg.onclose=()=>dlg.remove();dlg.showModal()}
+function row(x){const prio=effectivePriority(x);let lead=x.t==='TODO'?`<input aria-label="切换任务完成状态${prio?'，'+prio+'优先级':''}" title="${prio?prio+'优先级':'切换完成状态'}" type="checkbox" data-check="${x.id}" ${x.done?'checked':''} ${prio?`data-prio="${esc(prio)}"`:''}>`:`<span class="noteicon">${typeIcon(false)}</span>`;const hideGroup=!query&&((view==='所有'&&todoLayout==='grouped')||view==='所有分组'||view==='未分组'||(isNoteView(view)&&view===x.g));const doneView=view==='已完成'&&!query;const doneMeta=doneView&&x.done?`<span class="row-done" title="完成于 ${esc(completedAt(x)?deletedLabel(completedAt(x)):'时间未知')}">${doneClock(completedAt(x))?doneIcon+esc(doneClock(completedAt(x))):'时间未知'}</span>`:'';const meta=[
+  doneMeta,
+  doneView?'':rowDate(x),
   x.g&&!hideGroup?`<span class="tagpill">${esc(x.g)}</span>`:''
 ].filter(Boolean).join('');return `<div class="item ${x.id===sel?'chosen':''} ${x.done?'done':''}">${lead}<button class="entry" data-item="${x.id}"><b>${esc(x.title||'无标题')}</b><span>${esc(brief(x.body))}</span><small>${meta||(!x.g&&!hideGroup?'未分组':'')}</small></button>${view==='接下来'&&!query?`<span class="mini"><button data-move="${x.id}" d="-1" title="前移">↑</button><button data-move="${x.id}" d="1" title="后移">↓</button></span>`:''}</div>`}
 function groupHead(g,count,key,addLabel){
   return `<div class="group-row"><button class="group" data-fold="${esc(key)}"><span class="chev">${fold.has(key)?'▶':'▼'}</span><span class="gname">${esc(g)}</span><small class="gcount">${count}</small></button><button type="button" class="gadd" data-add-item="${esc(g)}" aria-label="${esc(addLabel)}" title="${esc(addLabel)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button></div>`;
+}
+function doneDayHead(key,label,count){
+  return `<div class="group-row day-row"><button class="group" data-fold="${esc(key)}"><span class="chev">${fold.has(key)?'▶':'▼'}</span><span class="gname">${esc(label)}</span><small class="gcount">${count}</small></button></div>`;
 }
 const todoShortcut=/Mac|iPhone|iPad|iPod/i.test(navigator.platform)?'⌘K':'Ctrl+K';
 function updateComposer(){
@@ -292,16 +310,15 @@ function render(changedIds){
     if(!trash.some(t=>t.id===trashSel))trashSel=trash[0]?.id;
   }else{a=visible();if(!a.some(x=>x.id===sel)){sel=a[0]?.id;editing=false}}
   $('nav').innerHTML=
-    '<div class="nav-fixed"><div class="sub side-head">待办</div>'+
+    '<div class="nav-fixed"><div class="sub side-head"><span>待办</span>'+sideAdd('todo','待办')+'</div>'+
     nav('所有',icons.all)+nav('接下来',icons.next)+nav('已完成',icons.done)+
-    '<div class="sub side-head">笔记</div></div>'+
+    '<div class="sub side-head"><span>笔记</span>'+sideAdd('note','笔记')+'</div></div>'+
     '<div class="note-scroll">'+nav('所有分组',noteIcons.all)+groups.note.map(v=>nav(v,noteIcons.group)).join('')+nav('未分组',noteIcons.none)+'</div>'+
     (served?'<div class="nav-divider"></div>'+trashNav():'');
   $('#heading').textContent=trashView?'回收站':query?'搜索结果':view;
   $('.segments').innerHTML=trashView?'<span class="trash-caption">保留 30 天，到期自动彻底删除</span>':query?['全部','TODO','笔记'].map(v=>`<button aria-pressed="${filter===v}" data-filter="${v}" class="${filter===v?'sel':''}">${v==='TODO'?'待办':v}</button>`).join(''):'';
-  const layoutToggle=$('#layout-toggle'),todoGroups=$('#todo-groups'),noteGroups=$('#note-groups');
-  layoutToggle.hidden=todoGroups.hidden=trashView||Boolean(query)||view!=='所有';
-  noteGroups.hidden=trashView||Boolean(query)||view!=='所有分组';
+  const layoutToggle=$('#layout-toggle');
+  layoutToggle.hidden=trashView||Boolean(query)||view!=='所有';
   for(const b of layoutToggle.querySelectorAll('[data-layout]')){const on=b.dataset.layout===todoLayout;b.setAttribute('aria-pressed',String(on));b.classList.toggle('sel',on)}
   completedToggle.setAttribute('aria-pressed',String(completedShown()));
   completedToggle.hidden=trashView||(!query&&view!=='所有')||(Boolean(query)&&filter==='笔记');
@@ -309,6 +326,7 @@ function render(changedIds){
   if(trashView)$('.rows').innerHTML=trashRows();
   else if(!a.length)$('.rows').innerHTML='<div class="blank">没有符合条件的条目</div>';
   else if(view==='所有'&&!query&&todoLayout==='grouped'){const buckets=[...groups.todo,'未分组'];for(const x of a)if(x.g&&!buckets.includes(x.g))buckets.push(x.g);$('.rows').innerHTML=buckets.map(g=>{let r=a.filter(x=>(x.g||'未分组')===g);if(!r.length)return'';return groupHead(g,r.length,g,`在「${g}」下添加待办`)+(fold.has(g)?'':r.map(row).join(''))}).join('')}
+  else if(view==='已完成'&&!query){const buckets=new Map();for(const x of a){const at=completedAt(x),d=new Date(at),key=Number.isFinite(d.getTime())?'done:'+dayKey(d):'done:?';if(!buckets.has(key))buckets.set(key,{label:doneDayLabel(at),rows:[]});buckets.get(key).rows.push(x)}$('.rows').innerHTML=[...buckets].map(([key,b])=>doneDayHead(key,b.label,b.rows.length)+(fold.has(key)?'':b.rows.map(row).join(''))).join('')}
   else if(view==='所有分组'&&!query){const buckets=[...groups.note,'未分组'];for(const x of a)if(x.g&&!buckets.includes(x.g))buckets.push(x.g);$('.rows').innerHTML=buckets.map(g=>{const key='note:'+g,r=a.filter(x=>(x.g||'未分组')===g);if(!r.length)return'';return groupHead(g,r.length,key,`在「${g}」下添加笔记`)+(fold.has(key)?'':r.map(row).join(''))}).join('')}
   else $('.rows').innerHTML=a.map(row).join('');
   if(!changedIds||trashView||!shown||shown!==chosen()||changedIds.has(shown.id))void detail();
@@ -345,11 +363,11 @@ function persist(records,mode='now'){
   try{localStorage.setItem('jot.writer.v1',JSON.stringify(items))}catch{toast('本机存储不可用，请复制 Markdown 保留更改')}
 }
 function changed(records,mode='now'){
-  const now=new Date().toISOString();for(const x of Array.isArray(records)?records:[records])x.updatedAt=now;
+  const now=new Date().toISOString();for(const x of Array.isArray(records)?records:[records]){if(x.done&&!x.doneAt)x.doneAt=x.updatedAt||now;x.updatedAt=now}
   updateDocTimes();
   persist(records,mode);
 }
-const writeControls='[data-check],[data-groups],[data-add-item],[data-move],[data-priority],[data-next],[data-convert],[data-delete-item],[data-trash-restore],[data-trash-purge],#when,#grp,#prio,#type';
+const writeControls='[data-check],[data-groups],[data-add-item],[data-move],[data-priority],[data-convert],[data-delete-item],[data-trash-restore],[data-trash-purge],#when,#grp,#prio,#type';
 function applyAccess(){
   const locked=!canEdit();for(const el of document.querySelectorAll(writeControls+',.manage-groups input,.manage-groups button:not(.close)'))el.disabled=locked;
   const title=$('.titlefield');if(title)title.readOnly=!canWrite('title');
@@ -440,16 +458,25 @@ function jumpToc(index){
 async function detail(){const n=++epoch;endComposition();writing='';tocOpen=false;shown=view==='回收站'?null:chosen();
 if(focusMode&&(!shown)){focusMode=false;applyFocus()}writer?.destroy();writer=null;if(view==='回收站')return trashDetail(n);let x=shown,back=`<button type="button" class="mobile detail-back" data-page="list" aria-label="返回条目列表" title="返回条目列表">${icon('<path d="m14.5 5-7 7 7 7" stroke-linecap="round"/>')}</button>`;if(!x){$('.detail').innerHTML=back+'<p class="blank">选择或添加一个条目</p>';return}
 let opts=(list,v,none)=>['',...list].map(s=>`<option value="${esc(s)}" ${s===v?'selected':''}>${esc(s||none)}</option>`).join('');
-const check=x.t==='TODO'?`<input type="checkbox" aria-label="完成任务" data-check="${x.id}" ${x.done?'checked':''}><span class="task-divider" aria-hidden="true"></span>`:'';
-const nextBtn=x.t==='TODO'&&!x.done?`<button class="iconbtn next-icon" data-next aria-pressed="${x.next}" aria-label="接下来" title="${x.next?'移出接下来':'加入接下来'}">${star(x.next)}</button>`:'';
+const effPriority=effectivePriority(x);
+const check=x.t==='TODO'?`<input type="checkbox" aria-label="完成任务${effPriority?'，'+effPriority+'优先级':''}" title="${effPriority?effPriority+'优先级':'完成任务'}" data-check="${x.id}" ${x.done?'checked':''} ${effPriority?`data-prio="${esc(effPriority)}"`:''}><span class="task-divider" aria-hidden="true"></span>`:'';
 const isToday=x.date===localDay(),when=x.date?`${x.date}T${x.time||'09:00'}`:'',dateLabel=x.date?`${dateText(x.date)} ${x.time||'09:00'}`:'设置日期';
 const calendar=icon('<rect x="3" y="4" width="18" height="17" rx="4"/><path d="M3 9h18M7 13h2m2 0h2m2 0h2"/>');
 const focusBtn=`<button type="button" class="iconbtn focus-toggle" data-focus aria-pressed="${focusMode}" aria-label="${focusMode?'退出全屏':'全屏查看'}" title="${focusMode?'退出全屏':'全屏查看'}">${icon(focusShape(focusMode))}</button>`;
 const aiBtn=`<button type="button" class="ai-fab detail-fab" data-ai-item aria-label="和 AI 聊这条" title="和 AI 聊这条">${icon('<path d="M12 3.5 13.9 9l5.6 1.9-5.6 1.9L12 18.5l-1.9-5.7L4.5 10.9 10.1 9z"/>')}</button>`;
-const priorityMenu=x.t==='TODO'?`<details class="priority-control"><summary class="iconbtn" aria-label="${x.p||'无'}优先级，选择优先级" title="${x.p||'无'}优先级">${flag(x.p)}</summary><div class="action-menu">${[...pr,''].map(p=>`<button data-priority="${p}" aria-pressed="${p===x.p}">${flag(p)}${p||'无'}优先级${p===x.p?' ✓':''}</button>`).join('')}</div></details>`:'';
-const menuTools=x.t==='TODO'?`<div class="menu-tools"><div class="menu-priority" role="group" aria-label="优先级">${[...pr,''].map(p=>`<button type="button" data-priority="${p}" aria-pressed="${p===x.p}" class="${p===x.p?'sel':''}" title="${p||'无'}优先级">${flag(p)}<span>${p||'无'}</span></button>`).join('')}</div>${x.done?'':`<button type="button" data-next aria-pressed="${x.next}" class="menu-next">${star(x.next)}<span>${x.next?'移出接下来':'加入接下来'}</span></button>`}</div>`:'';
+const priorityGlyph=p=>p==='接下来'?`<span class="prio-next">${star(true)}</span>`:flag(p);
+const priorityOptions=(()=>{
+  const full=nextCount()>=3&&!x.next;
+  const rows=[];
+  if(!x.done)rows.push({v:'接下来',label:'接下来',glyph:priorityGlyph('接下来'),meta:nextCount()+'/3',disabled:full});
+  for(const p of pr)rows.push({v:p,label:p+'优先级',glyph:flag(p)});
+  rows.push({v:'',label:'无优先级',glyph:flag('')});
+  return rows.map(item=>`<button type="button" data-priority="${esc(item.v)}" aria-pressed="${item.v===effPriority}" ${item.disabled?'disabled title="「接下来」最多放 3 件，先移出一件"':''}>${item.glyph}<span class="prio-label">${esc(item.label)}</span><span class="prio-meta">${item.meta?`<span>${item.meta}</span>`:''}${item.v===effPriority?'<span>✓</span>':''}</span></button>`).join('');
+})();
+const priorityMenu=x.t==='TODO'?`<details class="priority-control"><summary class="iconbtn" aria-label="${effPriority||'无'}优先级，选择优先级" title="${effPriority||'无'}优先级">${priorityGlyph(effPriority)}</summary><div class="action-menu">${priorityOptions}</div></details>`:'';
+const menuTools=x.t==='TODO'?`<div class="menu-tools"><div class="menu-tools-label">优先级</div>${priorityOptions}</div>`:'';
 const tocHTML=`<div class="toc-control" hidden><button type="button" class="iconbtn toc-toggle" data-toc-toggle aria-expanded="false" aria-controls="toc-menu" aria-label="目录" title="目录">${icon(tocIcon)}</button><nav class="toc-menu" id="toc-menu" aria-label="正文目录" hidden></nav></div>`;
-$('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${back}<div class="meta"><span class="crumb">${check}<label class="group-picker"><span aria-hidden="true">${esc(x.g||'未分组')}</span><select id="grp" aria-label="所属分组" title="更改分组">${opts(x.t==='TODO'?groups.todo:groups.note,x.g,'未分组')}</select></label></span><label class="date-control ${isToday?'is-today':''}" title="设置日期和时间，到点会推送到手机">${calendar}<span class="date-text">${esc(dateLabel)}</span><input id="when" type="datetime-local" step="60" aria-label="设置日期和时间" value="${esc(when)}"></label></div><div class="detail-actions">${priorityMenu}${nextBtn}${tocHTML}${focusBtn}<details><summary class="iconbtn" aria-label="更多条目操作" title="更多操作">${icon('<circle cx="12" cy="12" r="9"/><g fill="currentColor" stroke="none"><circle cx="8" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="16" cy="12" r="1.2"/></g>')}</summary><div class="action-menu">${menuTools}<button data-info>详情</button><button data-history>历史版本</button><button data-source>显示 Markdown</button>${served?'<button data-share>分享链接…</button>':''}<button data-convert>转为${x.t==='TODO'?'笔记':'待办'}</button><button data-delete-item>删除${x.t==='TODO'?'待办':'笔记'}…</button></div></details></div></header>
+$('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${back}<div class="meta"><span class="crumb">${check}<label class="group-picker"><span aria-hidden="true">${esc(x.g||'未分组')}</span><select id="grp" aria-label="所属分组" title="更改分组">${opts(x.t==='TODO'?groups.todo:groups.note,x.g,'未分组')}</select></label></span><label class="date-control ${isToday?'is-today':''}" title="设置日期和时间，到点会推送到手机">${calendar}<span class="date-text">${esc(dateLabel)}</span><input id="when" type="datetime-local" step="60" aria-label="设置日期和时间" value="${esc(when)}"></label></div><div class="detail-actions">${priorityMenu}${tocHTML}${focusBtn}<details><summary class="iconbtn" aria-label="更多条目操作" title="更多操作">${icon('<circle cx="12" cy="12" r="9"/><g fill="currentColor" stroke="none"><circle cx="8" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="16" cy="12" r="1.2"/></g>')}</summary><div class="action-menu">${menuTools}<button data-info>详情</button><button data-history>历史版本</button><button data-source>显示 Markdown</button>${served?'<button data-share>分享链接…</button>':''}<button data-convert>转为${x.t==='TODO'?'笔记':'待办'}</button><button data-delete-item>删除${x.t==='TODO'?'待办':'笔记'}…</button></div></details></div></header>
 <article><h1 class="${x.t==='TODO'?'task-title':''}"><input class="titlefield" aria-label="标题" value="${esc(x.title)}"></h1>
 <div class="doc-times" aria-label="创建和修改时间">${docTimesHTML(x)}</div>
 <div class="writing-area"><div id="writer"></div></div></article>${aiBtn}`;const host=$('#writer');try{const w=await mountEditor(host,x.body,pic,body=>{
@@ -499,23 +526,30 @@ if('info' in d){showInfo(chosen());return}
 if('deleteItem' in d){const x=chosen();if(!x)return;const label=x.t==='TODO'?'待办':'笔记';
   if(!confirm(`删除${label}「${x.title||'无标题'}」？\n${served?'将移到回收站，保留 30 天后自动彻底删除。':'此操作将从当前浏览器移除这条记录。'}`))return;
   try{if(served){await api.removeItem(x.id);if(trashState==='ready'&&!trash.some(t=>t.id===x.id)){trash.unshift({...x,deletedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+30*864e5).toISOString()});if(view==='回收站')render();else updateTrashBadge()}}else{items.splice(items.indexOf(x),1);persist([]);render()}if(!chosen()||matchMedia('(width < 600px)').matches)page('list');toast(`已删除${label}`)}catch(err){toast(err.message||'删除失败，请重试')}return}
-if('priority' in d){const x=chosen();if(x.p===d.priority)return;x.p=d.priority;changed(x);render();toast(d.priority?`优先级：${d.priority}`:'已清除优先级');return}
+if('priority' in d){const x=chosen();if(!x||x.t!=='TODO'||d.priority===effectivePriority(x))return;
+  if(d.priority==='接下来'){
+    if(x.done){toast('已完成待办不能加入「接下来」');return}
+    if(!x.next&&nextCount()>=3){toast('「接下来」最多放 3 件，先移出一件');return}
+    x.next=true;x.p='';x.no=Math.max(0,...items.filter(y=>y.next&&y!==x).map(y=>y.no))+1;
+    changed(x);render();toast('已加入「接下来」');
+    return;
+  }
+  x.next=false;x.no=0;x.p=d.priority;changed(x);render();toast(d.priority?`优先级：${d.priority}`:'已清除优先级');return}
 if('navtoggle' in d){if(wideNav.matches){const collapse=$('.app').dataset.navCollapsed!=='true';$('.app').dataset.navCollapsed=String(collapse);try{localStorage.setItem('jot.ui.navCollapsed',String(collapse))}catch{}}else setNavOpen(true);updateNavToggle();return}
 if(d.page){page(d.page);return}
 if(b.id==='kind'){kind=kind==='TODO'?'笔记':'TODO';updateComposer();$('#newtitle').focus();return}
-if('convert' in d){let x=chosen();x.t=x.t==='TODO'?'笔记':'TODO';if(x.g&&!(x.t==='TODO'?groups.todo:groups.note).includes(x.g))x.g='';x.done=false;x.next=false;x.no=0;changed(x);render();return}
+if('convert' in d){let x=chosen();x.t=x.t==='TODO'?'笔记':'TODO';if(x.g&&!(x.t==='TODO'?groups.todo:groups.note).includes(x.g))x.g='';x.done=false;x.doneAt='';x.next=false;x.no=0;changed(x);render();return}
 if('history' in d){const x=chosen();if(served)openHistory(x,()=>api.syncPending(x.id));else toast('历史版本仅在连接 Jot 服务时可用');return}
 if('share' in d){shareDialog(shown);return}
 if('source' in d){const id=chosen().id;editMarkdown(chosen(),(original,body)=>{const x=items.find(it=>it.id===id);if(!x||x.body!==original)return false;x.body=body;changed(x);render();return true},canEdit);return}
-  if(d.next!==undefined){let x=chosen();if(!x.next&&nextCount()>=3){toast('「接下来」最多放 3 件，先移出一件');return}x.next=!x.next;if(x.next)x.no=Math.max(0,...items.filter(y=>y.next&&y!==x).map(y=>y.no))+1;changed(x);render();toast(x.next?'已加入「接下来」':'已移出「接下来」');return}
 if(d.move!==undefined){let list=visible(),i=list.findIndex(z=>z.id===+d.move),j=i+Number(b.getAttribute("d"));if(j<0||j>=list.length)return;[list[i].no,list[j].no]=[list[j].no,list[i].no];changed([list[i],list[j]]);render();return}
 if(d.layout){todoLayout=d.layout==='flat'?'flat':'grouped';try{localStorage.setItem('jot.ui.todoLayout',todoLayout)}catch{}render();return}
 if(d.view||d.filter||d.item||d.fold){if(d.view){view=d.view;query='';$('#q').value='';editing=false;const scope=scopeOf(view);if(scope&&!$('#newtitle').value)kind=scope;if(view==='回收站'&&trashState==='ready'){trashState='loading';void loadTrash()}page('list')}if(d.filter){filter=d.filter;editing=false}if(d.item){sel=+d.item;editing=false;page('detail')}if(d.fold)fold.has(d.fold)?fold.delete(d.fold):fold.add(d.fold);render()}});
 document.addEventListener('change',e=>{const el=e.target;if(el.matches('.titlefield')){commitTitle();return}if(!el.matches(writeControls)||!canEdit())return;
   const x=el.dataset.check?items.find(it=>it.id===+el.dataset.check):chosen();if(!x)return;
-  if(el.dataset.check){x.done=el.checked;if(x.done)x.next=false}
-  else if(el.id==='when'){const v=el.value;if(!v){x.date='';x.time=''}else{const [d,t]=v.split('T');x.date=d;x.time=(t||'09:00').slice(0,5)}if(x.t!=='TODO'){x.next=false;x.done=false}else if(x.done&&x.date)toast('待办已完成，不会发送提醒')}
-  else if(['type','grp','prio'].includes(el.id)){x[{type:'t',grp:'g',prio:'p'}[el.id]]=el.value;if(x.t!=='TODO'){x.next=false;x.done=false}}
+  if(el.dataset.check){x.done=el.checked;if(x.done){x.doneAt=new Date().toISOString();x.next=false;x.no=0}else x.doneAt=''}
+  else if(el.id==='when'){const v=el.value;if(!v){x.date='';x.time=''}else{const [d,t]=v.split('T');x.date=d;x.time=(t||'09:00').slice(0,5)}if(x.t!=='TODO'){x.next=false;x.done=false;x.doneAt=''}else if(x.done&&x.date)toast('待办已完成，不会发送提醒')}
+  else if(['type','grp','prio'].includes(el.id)){x[{type:'t',grp:'g',prio:'p'}[el.id]]=el.value;if(x.t!=='TODO'){x.next=false;x.done=false;x.doneAt=''}}
   else return;
   changed(x);render();
 });
