@@ -10,7 +10,7 @@ import { commonmark } from '@milkdown/kit/preset/commonmark';
 import { gfm } from '@milkdown/kit/preset/gfm';
 import { history } from '@milkdown/kit/plugin/history';
 import { Plugin, Selection, TextSelection } from '@milkdown/kit/prose/state';
-import { TableView, goToNextCell, addRowAfter, addColumnAfter, deleteColumn, deleteRow, isInTable } from '@milkdown/kit/prose/tables';
+import { TableView, addRowAfter, addColumnAfter, deleteColumn, deleteRow, isInTable } from '@milkdown/kit/prose/tables';
 import { $inputRule, $prose } from '@milkdown/kit/utils';
 import { liftListItem } from '@milkdown/kit/prose/schema-list';
 
@@ -18,6 +18,24 @@ import {asset} from './storage.js';
 function makeTableNode(schema,grid){const n=schema.nodes,cell=(type,s)=>type.create(null,n.paragraph.create(null,s?schema.text(s):null));const rows=grid.map((row,i)=>{const hr=i===0;return n[hr?'table_header_row':'table_row'].create(null,row.map(s=>cell(n[hr?'table_header':'table_cell'],s)))});return n.table.create(null,rows)}
 function makeTable(v,grid,slash=false){const {schema,selection}=v.state,tr=v.state.tr,from=slash?selection.$from.start():selection.from;if(slash)tr.delete(from,selection.to);tr.replaceSelectionWith(makeTableNode(schema,grid));const sel=Selection.findFrom(tr.doc.resolve(from),1,true);if(sel)tr.setSelection(sel);v.dispatch(tr.scrollIntoView());v.focus()}
 const empty=()=>Array.from({length:3},()=>['','','']);
+// A table cell holds one paragraph, so lines inside it are separated by an
+// HTML <br>. Bullet lines stay plain text ("• ") because GFM cells cannot
+// contain a list node.
+const cellBullet='• ';
+const cellIndent='\u3000';
+const isCellBreak=node=>node.type.name==='hardbreak'||(node.type.name==='html'&&/^<br\b/i.test(node.attrs.value||''));
+function cellLine(parent,offset){
+  let start=0,pos=0,end=parent.content.size;
+  for(let i=0;i<parent.childCount;i++){
+    const node=parent.child(i),size=node.nodeSize;
+    if(isCellBreak(node)){
+      if(offset<=pos){end=pos;break}
+      start=pos+size;
+    }
+    pos+=size;
+  }
+  return {start,end,text:parent.textBetween(start,offset,' ')};
+}
 function commandLink(view,event){
   if(event.button!==0||!event.metaKey||event.ctrlKey||event.altKey||event.shiftKey)return null;
   const link=event.target.closest?.('a[href]');
@@ -219,10 +237,39 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
       const node=e.key==='Backspace'?$from.nodeBefore:$from.nodeAfter;
       if(node&&node.type.name==='html'&&/^<!--\s*jot-cols:/.test(node.attrs.value))return true;
     }
+    // Inside a table cell "- " (or "* " / "+ ") becomes a plain-text bullet.
+    if(e.key===' '&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&s.empty&&isInTable(v.state)&&$from.parent.type===schema.nodes.paragraph){
+      const line=cellLine($from.parent,$from.parentOffset);
+      if(/^\u3000*[-*+]$/.test(line.text)){
+        v.dispatch(v.state.tr.replaceWith($from.pos-1,$from.pos,schema.text(cellBullet)));
+        return true;
+      }
+    }
     // A GFM cell holds one paragraph, so Enter inside a table inserts an HTML
-    // line break instead of leaving the table or splitting the cell.
+    // line break instead of leaving the table; bullet lines keep the marker
+    // (and their indentation) going, and Enter on an empty item removes it.
     if(e.key==='Enter'&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&s.empty&&isInTable(v.state)&&$from.parent.type===schema.nodes.paragraph){
-      v.dispatch(v.state.tr.replaceSelectionWith(v.state.schema.nodes.html.create({value:'<br>'})));
+      const line=cellLine($from.parent,$from.parentOffset),rest=$from.parent.textBetween($from.parentOffset,line.end,'');
+      const item=e.shiftKey?null:/^(\u3000*)(• |[-*+] )/.exec(line.text);
+      if(item){
+        const indent=item[1],marker=item[2];
+        if(line.text===indent+marker&&rest===''){
+          v.dispatch(v.state.tr.delete($from.pos-indent.length-marker.length,$from.pos));
+          return true;
+        }
+        const step=v.state.tr;
+        // An existing "- item" line keeps working: converting it on Enter lets
+        // older tables extend their list without retyping the whole cell.
+        if(marker!==cellBullet){
+          const at=$from.start()+line.start+indent.length;
+          step.replaceWith(at,at+marker.length,schema.text(cellBullet));
+        }
+        step.replaceSelectionWith(v.state.schema.nodes.html.create({value:'<br>'})).insertText(indent+cellBullet);
+        v.dispatch(step.scrollIntoView());
+        return true;
+      }
+      const tr=v.state.tr.replaceSelectionWith(v.state.schema.nodes.html.create({value:'<br>'}));
+      v.dispatch(tr.scrollIntoView());
       return true;
     }
     if(e.key==='Enter'&&s.empty&&$from.parent.type===schema.nodes.paragraph&&$from.parentOffset===$from.parent.content.size){
@@ -247,7 +294,17 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
       const endList=(e.key==='Backspace'||e.key==='Delete')||(e.key==='Enter'&&!e.shiftKey&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&$from.index(-2)===$from.node(-2).childCount-1);
       if(endList&&liftListItem(schema.nodes.list_item)(v.state,v.dispatch))return true;
     }
-    if(e.key==='Tab'&&isInTable(v.state)){const move=goToNextCell(e.shiftKey?-1:1);if(move(v.state,v.dispatch))return true;if(!e.shiftKey&&addRowAfter(v.state,v.dispatch)){goToNextCell(1)(v.state,v.dispatch);return true}}
+    // Inside a table cell Tab indents the current line instead of moving to
+    // the next cell (the full-width space is the one Markdown keeps in a cell).
+    if(e.key==='Tab'&&isInTable(v.state)&&$from.parent.type===schema.nodes.paragraph){
+      const line=cellLine($from.parent,$from.parentOffset),at=$from.start()+line.start;
+      if(e.shiftKey){
+        if(line.text.startsWith(cellIndent))v.dispatch(v.state.tr.delete(at,at+cellIndent.length));
+      }else{
+        v.dispatch(v.state.tr.insert(at,schema.text(cellIndent)));
+      }
+      return true;
+    }
     return false;
   }
   let quiet=false;
