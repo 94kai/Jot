@@ -6,6 +6,7 @@ import {connect,newID} from './sync.js';
 import {mountEditor} from './writer.js';
 import {editMarkdown} from './source-dialog.js';
 import {openHistory} from './history.js';
+import {pruneUndo} from './undo.js';
 
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function brief(body){const lines=(body||'').split('\n').map(s=>s.trim()).filter(Boolean);for(const line of lines){const text=line.replace(/!\[[^\]]*\]\([^)]*\)/g,'').trim();if(text)return text}return lines.length?'图片':'暂无正文'}
@@ -453,7 +454,7 @@ $('.detail').innerHTML=`<header data-kind="${x.t==='TODO'?'待办':'笔记'}">${
   if(n!==epoch||body===x.body)return;writing='body';x.body=body;changed(x,'body');
   const preview=document.querySelector(`[data-item="${x.id}"] span`);if(preview)preview.textContent=brief(body);
   buildToc();
-},toast,{canWrite:()=>n===epoch&&canWrite('body')});if(n!==epoch){w.destroy();return}writer=w;writer.refreshAccess();buildToc()}catch(err){console.error(err);if(n===epoch)host.textContent='编辑器未能启动：'+err.message}}
+},toast,{canWrite:()=>n===epoch&&canWrite('body'),undoId:x.id});if(n!==epoch){w.destroy();return}writer=w;writer.refreshAccess();buildToc()}catch(err){console.error(err);if(n===epoch)host.textContent='编辑器未能启动：'+err.message}}
 document.addEventListener('click',async e=>{if(tocOpen&&!e.target.closest('.toc-control'))setTocOpen(false);const menu=e.target.closest('details');document.querySelectorAll('.detail-actions details[open]').forEach(m=>{if(m!==menu)m.open=false});let b=e.target.closest('button');if(!b)return;const d=b.dataset;if(menu)menu.open=false;
 if(b.matches(writeControls)&&!canEdit()){toast(lockedHint);return}
 if('trashItem' in d){trashSel=+d.trashItem;page('detail');render();return}
@@ -580,3 +581,4 @@ async function pasteImages(files){
 if(served){setupDeviceSettings(toast);items.length=0;$('.app').inert=true;connect(items,ids=>{$('.app').inert=false;render(ids);focusOnReturn()},groups,settleInput).then(service=>{
   api=service;api.onAccessChange?.(()=>{applyAccess();focusOnReturn()});applyAccess();focusOnReturn();
 })}else{render();focusOnReturn()}
+void pruneUndo();

@@ -5,16 +5,16 @@ import { blockHandlePlugin } from './block-handle.js';
 import { tableTools } from './table-tools.js';
 import { tableWidths, htmlView, applyTableWidths, WIDTH_META } from './table-widths.js';
 import { customView, customViewNodeView, insertCustomView, insertCustomViewAt } from './custom-view.js';
-import { Editor, rootCtx, defaultValueCtx, editorViewCtx, serializerCtx, editorViewOptionsCtx } from '@milkdown/kit/core';
+import { Editor, rootCtx, defaultValueCtx, editorViewCtx, parserCtx, serializerCtx, editorViewOptionsCtx } from '@milkdown/kit/core';
 import { commonmark } from '@milkdown/kit/preset/commonmark';
 import { gfm } from '@milkdown/kit/preset/gfm';
-import { history } from '@milkdown/kit/plugin/history';
 import { Plugin, Selection, TextSelection } from '@milkdown/kit/prose/state';
 import { TableView, addRowAfter, addColumnAfter, deleteColumn, deleteRow, isInTable } from '@milkdown/kit/prose/tables';
 import { $inputRule, $prose } from '@milkdown/kit/utils';
 import { liftListItem } from '@milkdown/kit/prose/schema-list';
 
-import {asset} from './storage.js';
+import {asset,served} from './storage.js';
+import {UndoHistory} from './undo.js';
 function makeTableNode(schema,grid){const n=schema.nodes,cell=(type,s)=>type.create(null,n.paragraph.create(null,s?schema.text(s):null));const rows=grid.map((row,i)=>{const hr=i===0;return n[hr?'table_header_row':'table_row'].create(null,row.map(s=>cell(n[hr?'table_header':'table_cell'],s)))});return n.table.create(null,rows)}
 function makeTable(v,grid,slash=false){const {schema,selection}=v.state,tr=v.state.tr,from=slash?selection.$from.start():selection.from;if(slash)tr.delete(from,selection.to);tr.replaceSelectionWith(makeTableNode(schema,grid));const sel=Selection.findFrom(tr.doc.resolve(from),1,true);if(sel)tr.setSelection(sel);v.dispatch(tr.scrollIntoView());v.focus()}
 const empty=()=>Array.from({length:3},()=>['','','']);
@@ -53,7 +53,11 @@ const linkEvents={
     return true;
   },
 };
-export async function mountEditor(root,initial,poster,changed,notify,{readOnly=false,canWrite=()=>true}={}){let alive=true,view;
+export async function mountEditor(root,initial,poster,changed,notify,{readOnly=false,canWrite=()=>true,undoId=0}={}){let alive=true,view,parser;
+  // Undo snapshots live per item, so switching notes and coming back keeps the
+  // stack. Loading before the editor is created keeps the first keystrokes safe.
+  const undo=undoId?new UndoHistory((served?'s:':'p:')+undoId):null;
+  if(undo)await undo.load(initial);
   const editable=()=>!readOnly&&canWrite();
   function insertTableAt(pos){const {schema,doc}=view.state,node=doc.nodeAt(pos);if(!node||node.type.name!=='paragraph')return;view.dispatch(view.state.tr.replaceWith(pos,pos+node.nodeSize,makeTableNode(schema,empty())).scrollIntoView());view.focus()}
   const handle=$prose(()=>blockHandlePlugin({editable,insertTable:insertTableAt,insertView:pos=>insertCustomViewAt(view,pos)}));
@@ -230,6 +234,13 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
   }
   function key(v,e){
     if(!editable()||e.isComposing||v.composing||e.keyCode===229)return false;
+    // The editor no longer uses ProseMirror's in-memory history: this one is
+    // cached per item, so keep the shortcuts and swallow the browser fallback.
+    if(undo&&(e.metaKey||e.ctrlKey)&&!e.altKey){
+      const k=e.key.toLowerCase();
+      if(k==='z'&&!e.shiftKey){e.preventDefault();undo.undo();return true}
+      if((k==='z'&&e.shiftKey)||(k==='y'&&!e.shiftKey)){e.preventDefault();undo.redo();return true}
+    }
     const {selection:s,schema}=v.state,{$from}=s;
     // Width markers are invisible; keep a plain backspace/delete from eating
     // them (the widths would then be forgotten on the next load).
@@ -308,11 +319,30 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
     return false;
   }
   let quiet=false;
-  const bridge=$prose(ctx=>new Plugin({props:{handleDOMEvents:linkEvents},filterTransaction:tr=>!tr.docChanged||editable()||Boolean(tr.getMeta(WIDTH_META)),view:()=>({update(v,prev){if(!root.isConnected)return;if(prev.doc!==v.state.doc&&!quiet)changed(ctx.get(serializerCtx)(v.state.doc))}})}));
-  const editor=Editor.make().config(ctx=>{ctx.set(rootCtx,root);ctx.set(defaultValueCtx,initial);ctx.update(editorViewOptionsCtx,opt=>({...opt,editable,attributes:{'aria-label':readOnly?'正文预览（只读）':'Markdown 正文',role:readOnly?'article':'textbox','aria-multiline':'true',spellcheck:'false'},nodeViews:{image:picture,list_item:taskItemView,code_block:codeBlock,table:node=>new TableView(node,matchMedia('(max-width:820px)').matches?80:144),html:htmlView,custom_view:customViewNodeView},markViews:{link:linkMarkView},handleKeyDown:key,handlePaste(v,e){if(!editable()||v.state.selection.$from.parent.type.spec.code)return false;let cd=e.clipboardData,f=Array.from(cd?.files||[]).find(f=>f.type.startsWith('image/'));if(f){image(f);return true}let t=cd?.getData('text/plain');if(t?.includes('\t')&&!isInTable(v.state)){let rows=t.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(r=>r.split('\t')),width=Math.max(...rows.map(r=>r.length));makeTable(v,rows.map(r=>Array.from({length:width},(_,i)=>r[i]||'')));return true}return false}}))}).use(commonmark).use(gfm).use(customView).use($inputRule(()=>taskInputRule)).use(mediaGaps).use(selectionFormatting).use(history).use(handle).use(tableTools).use(tableWidths).use(bridge);
-  await editor.create();editor.action(ctx=>view=ctx.get(editorViewCtx));
+  const bridge=$prose(ctx=>new Plugin({props:{handleDOMEvents:linkEvents},filterTransaction:tr=>!tr.docChanged||editable()||Boolean(tr.getMeta(WIDTH_META)),view:()=>({update(v,prev){
+    if(!root.isConnected)return;
+    const sel={from:v.state.selection.from,to:v.state.selection.to};
+    if(prev.doc!==v.state.doc){
+      const body=ctx.get(serializerCtx)(v.state.doc);
+      if(!quiet){
+        if(undo?.restoring)undo.settle(body,sel);else undo?.track(body,sel);
+        changed(body);
+      }else undo?.cursor(sel);
+    }else if(!quiet&&!undo?.restoring){undo?.cursor(sel);undo?.separate()}
+  }})}));
+  const editor=Editor.make().config(ctx=>{ctx.set(rootCtx,root);ctx.set(defaultValueCtx,initial);ctx.update(editorViewOptionsCtx,opt=>({...opt,editable,attributes:{'aria-label':readOnly?'正文预览（只读）':'Markdown 正文',role:readOnly?'article':'textbox','aria-multiline':'true',spellcheck:'false'},nodeViews:{image:picture,list_item:taskItemView,code_block:codeBlock,table:node=>new TableView(node,matchMedia('(max-width:820px)').matches?80:144),html:htmlView,custom_view:customViewNodeView},markViews:{link:linkMarkView},handleDOMEvents:{beforeinput(v,e){const action=e.inputType==='historyUndo'?'undo':e.inputType==='historyRedo'?'redo':'';if(!action||!undo||!editable())return false;e.preventDefault();undo[action]();return true}},handleKeyDown:key,handlePaste(v,e){if(!editable()||v.state.selection.$from.parent.type.spec.code)return false;let cd=e.clipboardData,f=Array.from(cd?.files||[]).find(f=>f.type.startsWith('image/'));if(f){image(f);return true}let t=cd?.getData('text/plain');if(t?.includes('\t')&&!isInTable(v.state)){let rows=t.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(r=>r.split('\t')),width=Math.max(...rows.map(r=>r.length));makeTable(v,rows.map(r=>Array.from({length:width},(_,i)=>r[i]||'')));return true}return false}}))}).use(commonmark).use(gfm).use(customView).use($inputRule(()=>taskInputRule)).use(mediaGaps).use(selectionFormatting).use(handle).use(tableTools).use(tableWidths).use(bridge);
+  await editor.create();editor.action(ctx=>{view=ctx.get(editorViewCtx);parser=ctx.get(parserCtx)});
   quiet=true;try{applyTableWidths(view)}finally{quiet=false}
+  if(undo){
+    undo.attach(view,parser,initial);
+    // Snapshots only carry Markdown, so restore the measured column widths
+    // that ride in the table marker without recording it as an edit.
+    undo.onRestore=()=>{quiet=true;try{applyTableWidths(view)}finally{quiet=false}};
+  }
+  const saveUndo=()=>undo?.flush(),hideUndo=()=>{if(document.hidden)saveUndo()};
+  addEventListener('pagehide',saveUndo);
+  document.addEventListener('visibilitychange',hideUndo);
   return {image,
     refreshAccess(){if(view.editable!==editable()){view.setProps({editable});for(const box of root.querySelectorAll('.body-task-toggle input'))box.disabled=!view.editable}},
     flush(){view.domObserver.flush()},
-    act(action){if(!editable())return;if(action==='table')makeTable(view,empty());else ({row:addRowAfter,col:addColumnAfter,delrow:deleteRow,delcol:deleteColumn}[action])?.(view.state,view.dispatch);view.focus()},destroy(){alive=false;void editor.destroy()}}}
+    act(action){if(!editable())return;if(action==='table')makeTable(view,empty());else ({row:addRowAfter,col:addColumnAfter,delrow:deleteRow,delcol:deleteColumn}[action])?.(view.state,view.dispatch);view.focus()},destroy(){alive=false;saveUndo();removeEventListener('pagehide',saveUndo);document.removeEventListener('visibilitychange',hideUndo);void editor.destroy()}}}
