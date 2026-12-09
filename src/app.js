@@ -35,7 +35,7 @@ function applyFocus(){
   }
 }
 let todoLayout='grouped';try{todoLayout=localStorage.getItem('jot.ui.todoLayout')==='flat'?'flat':'grouped'}catch{}
-const todoViews=['接下来','已完成','所有'];
+const todoViews=['已完成','所有'];
 const isTodoView=v=>todoViews.includes(v);
 const isNoteView=v=>v==='所有分组'||v==='未分组'||groups.note.includes(v);
 const scopeOf=v=>isNoteView(v)?'笔记':isTodoView(v)?'TODO':'';
@@ -47,7 +47,6 @@ const effectivePriority=x=>x.t==='TODO'?(x.next&&!x.done?'接下来':x.p||''):''
 const match=(x,v)=>{
   if(v==='所有')return x.t==='TODO';
   if(v==='已完成')return x.t==='TODO'&&x.done;
-  if(v==='接下来')return x.t==='TODO'&&x.next&&!x.done;
   if(v==='所有分组')return x.t==='笔记';
   if(v==='未分组')return x.t==='笔记'&&!x.g;
   return x.t==='笔记'&&x.g===v;
@@ -73,7 +72,6 @@ const todoOrder=(m,n)=>{
 };
 const visible=()=>{
   const a=items.filter(x=>byType(x)&&(query?(x.title+' '+x.body).toLowerCase().includes(query.toLowerCase()):match(x,view)));
-  if(view==='接下来'&&!query)return a.sort((m,n)=>m.no-n.no);
   if(view==='已完成'&&!query)return a.sort((m,n)=>completedSort(n)-completedSort(m));
   if(query?filter==='笔记':isNoteView(view))return a.sort((m,n)=>modifiedAt(n)-modifiedAt(m));
   if(query?filter==='TODO':isTodoView(view))return a.sort(todoOrder);
@@ -101,7 +99,7 @@ $('.nav-scrim').onclick=()=>setNavOpen(false);
 updateNavToggle();
 let timer;function toast(s){$('.toast').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('.toast').textContent='',2200)}
 const canvas=document.createElement('canvas');canvas.width=900;canvas.height=230;const c=canvas.getContext('2d');c.fillStyle='#e2e7bd';c.fillRect(0,0,900,230);c.fillStyle='#294f3c';c.save();c.translate(762,138);c.rotate(.44);c.beginPath();c.ellipse(0,0,152,222,0,0,Math.PI*2);c.clip();for(let i=-170;i<170;i+=16)c.fillRect(i,-240,9,480);c.restore();c.fillStyle='#294f3c';c.font='bold 20px ui-monospace,monospace';c.fillText('PAPER WALK   /   VOL. 04',38,56);c.font='bold 58px Songti SC,serif';c.fillText('纸上漫游',34,132);c.font='21px sans-serif';c.fillText('独立出版物展　·　周末特别场',38,184);const pic=canvas.toDataURL('image/png');
-const icons={all:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',next:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',done:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></svg>',trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>'};
+const icons={all:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',done:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></svg>',trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>'};
 const noteIcons={
   all:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3.4 8.2 4.3-8.2 4.3L3.8 7.7z"/><path d="m4.6 12.4 7.4 3.9 7.4-3.9"/><path d="m4.6 16.4 7.4 3.9 7.4-3.9"/></svg>',
   group:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.9h10a1.3 1.3 0 0 1 1.3 1.3v15.1L12 16.6l-6.3 3.7V5.2A1.3 1.3 0 0 1 7 3.9z"/></svg>',
@@ -230,7 +228,7 @@ function row(x){const prio=effectivePriority(x);let lead=x.t==='TODO'?`<input ar
   doneMeta,
   doneView?'':rowDate(x),
   x.g&&!hideGroup?`<span class="tagpill">${esc(x.g)}</span>`:''
-].filter(Boolean).join('');return `<div class="item ${x.id===sel?'chosen':''} ${x.done?'done':''}">${lead}<button class="entry" data-item="${x.id}"><b>${esc(x.title||'无标题')}</b><span>${esc(brief(x.body))}</span><small>${meta||(!x.g&&!hideGroup?'未分组':'')}</small></button>${view==='接下来'&&!query?`<span class="mini"><button data-move="${x.id}" d="-1" title="前移">↑</button><button data-move="${x.id}" d="1" title="后移">↓</button></span>`:''}</div>`}
+].filter(Boolean).join('');return `<div class="item ${x.id===sel?'chosen':''} ${x.done?'done':''}">${lead}<button class="entry" data-item="${x.id}"><b>${esc(x.title||'无标题')}</b><span>${esc(brief(x.body))}</span><small>${meta||(!x.g&&!hideGroup?'未分组':'')}</small></button></div>`}
 function groupHead(g,count,key,addLabel){
   return `<div class="group-row"><button class="group" data-fold="${esc(key)}"><span class="chev">${fold.has(key)?'▶':'▼'}</span><span class="gname">${esc(g)}</span><small class="gcount">${count}</small></button><button type="button" class="gadd" data-add-item="${esc(g)}" aria-label="${esc(addLabel)}" title="${esc(addLabel)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button></div>`;
 }
@@ -303,7 +301,7 @@ async function trashDetail(n){
 function render(changedIds){
   if(!changedIds&&shown){writer?.flush();commitTitle()}
   openLinked();
-  if(![...groups.note,'所有','已完成','接下来','所有分组','未分组','回收站'].includes(view))view='所有';
+  if(![...groups.note,'所有','已完成','所有分组','未分组','回收站'].includes(view))view='所有';
   const trashView=view==='回收站';let a=[];
   if(trashView){
     if(trashState==='idle'){trashState='loading';void loadTrash()}
@@ -311,7 +309,7 @@ function render(changedIds){
   }else{a=visible();if(!a.some(x=>x.id===sel)){sel=a[0]?.id;editing=false}}
   $('nav').innerHTML=
     '<div class="nav-fixed"><div class="sub side-head"><span>待办</span>'+sideAdd('todo','待办')+'</div>'+
-    nav('所有',icons.all)+nav('接下来',icons.next)+nav('已完成',icons.done)+
+    nav('所有',icons.all)+nav('已完成',icons.done)+
     '<div class="sub side-head"><span>笔记</span>'+sideAdd('note','笔记')+'</div></div>'+
     '<div class="note-scroll">'+nav('所有分组',noteIcons.all)+groups.note.map(v=>nav(v,noteIcons.group)).join('')+nav('未分组',noteIcons.none)+'</div>'+
     (served?'<div class="nav-divider"></div>'+trashNav():'');
@@ -367,7 +365,7 @@ function changed(records,mode='now'){
   updateDocTimes();
   persist(records,mode);
 }
-const writeControls='[data-check],[data-groups],[data-add-item],[data-move],[data-priority],[data-convert],[data-delete-item],[data-trash-restore],[data-trash-purge],#when,#grp,#prio,#type';
+const writeControls='[data-check],[data-groups],[data-add-item],[data-priority],[data-convert],[data-delete-item],[data-trash-restore],[data-trash-purge],#when,#grp,#prio,#type';
 function applyAccess(){
   const locked=!canEdit();for(const el of document.querySelectorAll(writeControls+',.manage-groups input,.manage-groups button:not(.close)'))el.disabled=locked;
   const title=$('.titlefield');if(title)title.readOnly=!canWrite('title');
@@ -542,7 +540,6 @@ if('convert' in d){let x=chosen();x.t=x.t==='TODO'?'笔记':'TODO';if(x.g&&!(x.t
 if('history' in d){const x=chosen();if(served)openHistory(x,()=>api.syncPending(x.id));else toast('历史版本仅在连接 Jot 服务时可用');return}
 if('share' in d){shareDialog(shown);return}
 if('source' in d){const id=chosen().id;editMarkdown(chosen(),(original,body)=>{const x=items.find(it=>it.id===id);if(!x||x.body!==original)return false;x.body=body;changed(x);render();return true},canEdit);return}
-if(d.move!==undefined){let list=visible(),i=list.findIndex(z=>z.id===+d.move),j=i+Number(b.getAttribute("d"));if(j<0||j>=list.length)return;[list[i].no,list[j].no]=[list[j].no,list[i].no];changed([list[i],list[j]]);render();return}
 if(d.layout){todoLayout=d.layout==='flat'?'flat':'grouped';try{localStorage.setItem('jot.ui.todoLayout',todoLayout)}catch{}render();return}
 if(d.view||d.filter||d.item||d.fold){if(d.view){view=d.view;query='';$('#q').value='';editing=false;const scope=scopeOf(view);if(scope&&!$('#newtitle').value)kind=scope;if(view==='回收站'&&trashState==='ready'){trashState='loading';void loadTrash()}page('list')}if(d.filter){filter=d.filter;editing=false}if(d.item){sel=+d.item;editing=false;page('detail')}if(d.fold)fold.has(d.fold)?fold.delete(d.fold):fold.add(d.fold);render()}});
 document.addEventListener('change',e=>{const el=e.target;if(el.matches('.titlefield')){commitTitle();return}if(!el.matches(writeControls)||!canEdit())return;
