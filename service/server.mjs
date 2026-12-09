@@ -1,4 +1,4 @@
-import {defaultGroups,validGroup,splitLegacyGroups} from '../shared/groups.js';
+import {defaultGroups,validGroup,validNoteGroup,splitLegacyGroups,notePathSep,moveGroup} from '../shared/groups.js';
 import {startReminders} from './reminders.mjs';
 import {handleAi} from './ai.mjs';
 import http from 'node:http';
@@ -235,14 +235,34 @@ try{
   }
   if(url==='/api/groups'){
     if(req.method==='GET')return send(200,catalog());
-    if(req.method==='POST'){let op,name,type;try{({op,name,type}=JSON.parse(await bytes(req,1024)))}catch{fail(400,'无效请求')}
-      if(!validGroup(name)||!['add','delete'].includes(op)||!['todo','note'].includes(type))fail(400,'分组名称或类型无效');
+    if(req.method==='POST'){let op,name,type,dir;try{({op,name,type,dir}=JSON.parse(await bytes(req,1024)))}catch{fail(400,'无效请求')}
+      if(!['add','delete','move'].includes(op)||!['todo','note'].includes(type)||(op!=='move'&&(type==='note'?!validNoteGroup(name):!validGroup(name))))fail(400,'分组名称或类型无效');
+      if(op==='move'&&dir!==1&&dir!==-1)fail(400,'移动方向无效');
       const sets=catalog();
-      if(op==='add'){if(sets[type].includes(name))fail(409,'分组已存在');sets[type].push(name)}else{
+      const reassign=(filter,to)=>{for(const x of all().filter(it=>it.t==='笔记'&&filter(it))){const {body,...meta}=x;meta.g=to;meta.rev++;meta.updatedAt=new Date().toISOString();writeNote(meta,body,x);logChange(meta.id);audit('ungroup',meta.id,meta.rev)}};
+      if(op==='move'){
         if(!sets[type].includes(name))fail(404,'分组不存在');
-        const itemType=type==='todo'?'TODO':'笔记';
-        for(const x of all().filter(it=>it.t===itemType&&it.g===name)){const {body,...meta}=x;meta.g='';meta.rev++;meta.updatedAt=new Date().toISOString();writeNote(meta,body,x);logChange(meta.id);audit('ungroup',meta.id,meta.rev)}
-        sets[type].splice(sets[type].indexOf(name),1)
+        if(!moveGroup(sets[type],type,name,dir))return send(200,sets);
+      }else if(op==='add'){
+        if(sets[type].includes(name))fail(409,'分组已存在');
+        if(type==='note'&&name.includes(notePathSep)){
+          const parent=name.split(notePathSep)[0];
+          if(!sets.note.includes(parent))fail(422,'一级分类不存在');
+        }
+        sets[type].push(name);
+      }else{
+        if(!sets[type].includes(name))fail(404,'分组不存在');
+        if(type==='note'&&name.includes(notePathSep)){
+          const parent=name.split(notePathSep)[0];
+          reassign(it=>it.g===name,parent);
+          sets.note.splice(sets.note.indexOf(name),1);
+        }else if(type==='note'){
+          reassign(it=>it.g===name||it.g?.startsWith(name+notePathSep),'');
+          sets.note=sets.note.filter(g=>g!==name&&!g.startsWith(name+notePathSep));
+        }else{
+          for(const x of all().filter(it=>it.t==='TODO'&&it.g===name)){const {body,...meta}=x;meta.g='';meta.rev++;meta.updatedAt=new Date().toISOString();writeNote(meta,body,x);logChange(meta.id);audit('ungroup',meta.id,meta.rev)}
+          sets.todo.splice(sets.todo.indexOf(name),1);
+        }
       }atomic(catalogFile,JSON.stringify(sets));logChange(null);return send(200,sets)
     }
   }
