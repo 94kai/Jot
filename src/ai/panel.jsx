@@ -153,6 +153,119 @@ function Message({message}){
   return <Assistant message={message}/>;
 }
 
+const recommendedLabel=/\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/i;
+function QuestionCard({item,busy,error,onSubmit}){
+  const questions=Array.isArray(item.questions)?item.questions:[];
+  const [drafts,setDrafts]=useState(()=>questions.map(question=>{
+    const recommended=(Array.isArray(question.options)?question.options:[]).filter(option=>typeof option?.label==='string'&&recommendedLabel.test(option.label)).map(option=>option.label);
+    return{selected:question.multiSelect===true?recommended:recommended.slice(0,1),custom:'',skipped:false};
+  }));
+  const [localError,setLocalError]=useState('');
+  const answerable=draft=>draft.skipped||draft.selected.length>0||draft.custom.trim()!=='';
+  const allAnswered=drafts.length===questions.length&&drafts.every(answerable);
+  const choose=(index,label)=>{
+    const multi=questions[index]?.multiSelect===true;
+    setLocalError('');
+    setDrafts(list=>list.map((draft,i)=>{
+      if(i!==index)return draft;
+      if(multi){
+        const selected=draft.selected.includes(label)?draft.selected.filter(value=>value!==label):[...draft.selected,label];
+        return{...draft,selected,skipped:false};
+      }
+      return{selected:[label],custom:'',skipped:false};
+    }));
+  };
+  const custom=(index,value)=>{
+    const multi=questions[index]?.multiSelect===true;
+    setLocalError('');
+    setDrafts(list=>list.map((draft,i)=>i===index?{...draft,selected:multi?draft.selected:[],custom:value,skipped:false}:draft));
+  };
+  const skip=(index)=>{
+    setLocalError('');
+    setDrafts(list=>list.map((draft,i)=>i===index?{selected:[],custom:'',skipped:true}:draft));
+  };
+  const restore=index=>setDrafts(list=>list.map((draft,i)=>i===index?{...draft,skipped:false}:draft));
+  const submit=skipAll=>{
+    if(busy)return;
+    const values=skipAll?questions.map(()=>({selected:[],custom:'',skipped:true})):drafts;
+    if(!skipAll&&!values.every(answerable)){setLocalError('请回答或跳过每个问题');return}
+    setLocalError('');
+    const answers=questions.map((question,index)=>{
+      const value=values[index];
+      if(value.skipped)return{id:question.id,selected:[]};
+      const text=value.custom.trim();
+      return{id:question.id,selected:text&&question.multiSelect!==true?[]:value.selected,...(text?{custom:text}:{})};
+    });
+    onSubmit(item.eventId,{answers});
+  };
+  return <section className="ai-ask" aria-label="AI 提问">
+    <header className="ai-ask-head">
+      <span className="ai-ask-badge">{questions.length>1?questions.length+' 个问题':'AI 提问'}</span>
+      <span className="ai-ask-hint">回答后 AI 会继续</span>
+    </header>
+    <div className="ai-ask-questions">
+      {questions.map((question,index)=>{
+        const draft=drafts[index]||{selected:[],custom:'',skipped:false};
+        const options=Array.isArray(question.options)?question.options:[];
+        return <div className="ai-ask-question" key={question.id||index}>
+          {question.header?<span className="ai-ask-qhead">{question.header}</span>:null}
+          <p className="ai-ask-q">{question.question}</p>
+          {question.detail?<div className="ai-ask-detail"><Markdown text={question.detail}/></div>:null}
+          {options.length?<div className="ai-ask-options">
+            {options.map((option,optionIndex)=>{
+              const recommended=typeof option.label==='string'&&recommendedLabel.test(option.label);
+              const label=recommended?option.label.replace(recommendedLabel,''):option.label;
+              return <button type="button" key={optionIndex} className="ai-ask-option" aria-pressed={!draft.skipped&&draft.selected.includes(option.label)} disabled={busy||draft.skipped} onClick={()=>choose(index,option.label)}>
+                <span>{label}{recommended?<em className="ai-ask-reco">推荐</em>:null}</span>
+                {option.description?<small>{option.description}</small>:null}
+              </button>;
+            })}
+          </div>:null}
+          <textarea className="ai-ask-custom" rows={2} value={draft.custom} disabled={busy||draft.skipped} placeholder={options.length?'或者输入其他回答…':'输入你的回答…'} onChange={event=>custom(index,event.target.value)} onKeyDown={event=>{
+            if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();submit(false)}
+          }}/>
+          <div className="ai-ask-tools">
+            {draft.skipped
+              ?<><span className="ai-ask-skipped">已跳过</span><button type="button" className="ai-ask-skiplink" onClick={()=>restore(index)} disabled={busy}>恢复</button></>
+              :<button type="button" className="ai-ask-skiplink" onClick={()=>skip(index)} disabled={busy}>跳过此题</button>}
+          </div>
+        </div>;
+      })}
+    </div>
+    <footer className="ai-ask-foot">
+      <button type="button" className="ai-ask-skip" onClick={()=>submit(true)} disabled={busy}>全部跳过</button>
+      <button type="button" className="ai-ask-submit" onClick={()=>submit(false)} disabled={busy||!allAnswered}>{busy?'提交中…':'提交回答'}</button>
+    </footer>
+    {localError||error?<p className="ai-ask-error">{localError||error}</p>:null}
+  </section>;
+}
+
+function ApprovalCard({item,busy,error,onSubmit}){
+  const display=item.displayReason;
+  const reason=(display&&(display.zh||display.en))||item.reason||('AI 想执行 '+item.toolName+'，需要你确认。');
+  return <section className="ai-ask ai-ask-approval" aria-label="AI 请求确认">
+    <header className="ai-ask-head">
+      <span className="ai-ask-badge warn">需要确认</span>
+      <span className="ai-ask-tool">{item.toolName}</span>
+    </header>
+    <p className="ai-ask-approval-text">{reason}</p>
+    <footer className="ai-ask-foot">
+      <button type="button" className="ai-ask-reject" onClick={()=>onSubmit(item.eventId,{decision:'rejected'})} disabled={busy}>拒绝</button>
+      <button type="button" className="ai-ask-allow" onClick={()=>onSubmit(item.eventId,{decision:'allowed-once'})} disabled={busy}>{busy?'提交中…':'允许一次'}</button>
+    </footer>
+    {error?<p className="ai-ask-error">{error}</p>:null}
+  </section>;
+}
+
+function InteractionDock({items,busy,error,onSubmit}){
+  return <div className="ai-ask-dock" aria-live="polite">
+    {error.id===''&&error.message?<p className="ai-ask-error ai-ask-banner">{error.message}</p>:null}
+    {items.map(item=>item.kind==='approval'
+      ?<ApprovalCard key={item.eventId} item={item} busy={busy===item.eventId} error={error.id===item.eventId?error.message:''} onSubmit={onSubmit}/>
+      :<QuestionCard key={item.eventId} item={item} busy={busy===item.eventId} error={error.id===item.eventId?error.message:''} onSubmit={onSubmit}/>)}
+  </div>;
+}
+
 export function AiApp({bridge,onReady}){
   const [open,setOpen]=useState(false);
   const [scope,setScope]=useState(null);
@@ -164,6 +277,9 @@ export function AiApp({bridge,onReady}){
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
   const [version,setVersion]=useState(0);
+  const [interactions,setInteractions]=useState([]);
+  const [interactionError,setInteractionError]=useState({id:'',message:''});
+  const [answering,setAnswering]=useState('');
   const [width,setWidth]=useState(()=>{
     const saved=Number(localStorage.getItem('jot.ai.width'));
     return Number.isFinite(saved)&&saved>=360?Math.min(900,saved):480;
@@ -178,6 +294,7 @@ export function AiApp({bridge,onReady}){
   const listRef=useRef(null);
   const atBottom=useRef(true);
   const openGen=useRef(0);
+  const interactionStream=useRef(null);
 
   const bump=useCallback(()=>setVersion(value=>value+1),[]);
   const bumpSoon=useCallback(()=>{
@@ -220,10 +337,58 @@ export function AiApp({bridge,onReady}){
     source.onerror=()=>setConnected(false);
   },[bump,bumpSoon,stopStream]);
 
+  const stopInteractions=useCallback(()=>{
+    if(interactionStream.current){interactionStream.current.close();interactionStream.current=null}
+  },[]);
+  const startInteractions=useCallback(id=>{
+    stopInteractions();
+    setInteractions([]);setInteractionError({id:'',message:''});
+    if(!id)return;
+    const source=new EventSource('/api/ai/interactions/stream?sessionId='+encodeURIComponent(id));
+    interactionStream.current=source;
+    source.onmessage=event=>{
+      let data;try{data=JSON.parse(event.data)}catch{return}
+      if(data.type==='snapshot'){
+        setInteractions(Array.isArray(data.items)?data.items:[]);
+        setInteractionError({id:'',message:''});
+        return;
+      }
+      if(data.type==='interaction'&&data.interaction){
+        const item=data.interaction;
+        setInteractions(list=>[...list.filter(entry=>entry.eventId!==item.eventId),item]);
+        setInteractionError({id:'',message:''});
+        return;
+      }
+      if(data.type==='settled'||data.type==='cancel'){
+        setInteractions(list=>list.filter(entry=>entry.eventId!==data.eventId));
+        setInteractionError(current=>current.id===data.eventId?{id:'',message:''}:current);
+        return;
+      }
+      if(data.type==='error')setInteractionError({id:'',message:data.message||'AI 互动连接中断'});
+    };
+    source.onerror=()=>{};
+  },[stopInteractions]);
+  const registerSession=useCallback(async id=>{
+    if(!id)return;
+    const response=await fetch('/api/ai/interactions/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:id})});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw Error(data.message||'AI 互动通道未就绪');
+  },[]);
+  useEffect(()=>{
+    if(!open||!sessionId){
+      stopInteractions();
+      setInteractions([]);setInteractionError({id:'',message:''});
+      return;
+    }
+    startInteractions(sessionId);
+    return ()=>stopInteractions();
+  },[open,sessionId,startInteractions,stopInteractions]);
+
   const openFor=useCallback(async next=>{
     if(!next)return;
     const generation=++openGen.current;
-    stopStream();
+    stopStream();stopInteractions();
+    setInteractions([]);setInteractionError({id:'',message:''});setAnswering('');
     scopeRef.current=next;
     setOpen(true);setScope(next);setError('');setNotice('');setSending(false);
     setSessionId(null);sessionRef.current=null;
@@ -243,12 +408,13 @@ export function AiApp({bridge,onReady}){
     if(thread?.sessionId&&!stale){
       setSessionId(thread.sessionId);sessionRef.current=thread.sessionId;
       startStream(thread.sessionId);
+      void registerSession(thread.sessionId).catch(()=>{});
     }else if(thread?.sessionId){
       const workspace=configCwd.split('/').filter(Boolean).pop()||configCwd;
       setNotice('上次会话不在「'+workspace+'」工作区，已开始新会话');
     }
     atBottom.current=true;
-  },[bump,startStream,stopStream]);
+  },[bump,registerSession,startStream,stopInteractions,stopStream]);
 
   useEffect(()=>{onReady?.(openFor)},[onReady,openFor]);
 
@@ -256,9 +422,19 @@ export function AiApp({bridge,onReady}){
     stopStream();
     setSessionId(null);sessionRef.current=null;
     model.current=createModel();bump();
-    setError('');setNotice('');
+    setError('');setNotice('');setAnswering('');
   },[bump,stopStream]);
-  const close=useCallback(()=>{stopStream();setOpen(false)},[stopStream]);
+  const close=useCallback(()=>{stopStream();stopInteractions();setOpen(false)},[stopInteractions,stopStream]);
+  useEffect(()=>{
+    if(!open)return;
+    const outside=event=>{
+      const target=event.target;
+      if(!(target instanceof Element)||target.closest('.ai-panel,.ai-fab'))return;
+      close();
+    };
+    document.addEventListener('pointerdown',outside,true);
+    return ()=>document.removeEventListener('pointerdown',outside,true);
+  },[open,close]);
   const startResize=useCallback(event=>{
     event.preventDefault();
     const startX=event.clientX;
@@ -318,10 +494,11 @@ export function AiApp({bridge,onReady}){
         try{await bridge?.flushItem?.(current.id)}catch(flushError){throw Error(flushError.message||'条目尚未保存，先稍后再发')}
       }
       const id=await ensureSession(current);
+      await registerSession(id);
       model.current.messages.push({id:'pending:'+Date.now(),role:'user',text,pending:true});
       bump();
       draftRef.current='';setDraft('');saveDraft(keyOf(current),'');
-      const response=await fetch('/api/ai/prompt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:id,text,itemId:current.kind==='item'?current.id:undefined})});
+      const response=await fetch('/api/ai/prompt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:id,text,itemId:current.kind==='item'?current.id:undefined,itemTitle:current.kind==='item'?current.title:undefined,itemType:current.kind==='item'?current.type:undefined})});
       const data=await response.json();
       if(!response.ok)throw Error(data.message||'发送失败');
     }catch(sendError){
@@ -331,7 +508,21 @@ export function AiApp({bridge,onReady}){
       bump();
       setError(sendError.message||'发送失败');
     }finally{setSending(false)}
-  },[bump,ensureSession,sending]);
+  },[bump,ensureSession,registerSession,sending]);
+
+  const answerInteraction=useCallback(async(eventId,value)=>{
+    if(answering)return;
+    setAnswering(eventId);setInteractionError({id:'',message:''});
+    try{
+      const response=await fetch('/api/ai/interactions/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({eventId,...value})});
+      const data=await response.json().catch(()=>({}));
+      if(response.status===409){setInteractions(list=>list.filter(item=>item.eventId!==eventId));return}
+      if(!response.ok)throw Error(data.message||'提交失败');
+      setInteractions(list=>list.filter(item=>item.eventId!==eventId));
+    }catch(answerError){
+      setInteractionError({id:eventId,message:answerError.message||'提交失败'});
+    }finally{setAnswering('')}
+  },[answering]);
 
   const changeDraft=useCallback(event=>{
     const value=event.target.value;
@@ -385,6 +576,7 @@ export function AiApp({bridge,onReady}){
       <Conversation messages={data.messages} running={running}/>
       {running&&!data.messages.some(message=>message.streaming)?<div className="ai-row assistant"><div className="ai-thinking">正在处理<span/><span/><span/></div></div>:null}
     </div>
+    {interactions.length>0||(interactionError.id===''&&interactionError.message)?<InteractionDock items={interactions} busy={answering} error={interactionError} onSubmit={answerInteraction}/>:null}
     <form className="ai-compose" onSubmit={send}>
       <textarea rows={2} value={draft} onChange={changeDraft} onKeyDown={keyDown} placeholder={scope?.kind==='item'?'问这条笔记/待办…':'给 AI 发消息…'} aria-label="给 AI 发消息"/>
       {running||sending?<button type="button" className="ai-stop" onClick={cancelRun} disabled={stopping} aria-label={stopping?'停止中':'停止'} title="停止"><span className="ai-stop-mark"/></button>:<button type="submit" disabled={!draft.trim()} aria-label="发送">↑</button>}
