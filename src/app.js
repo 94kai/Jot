@@ -134,7 +134,28 @@ const tocIcon='<path d="M9.5 6.5h10M9.5 12h10M9.5 17.5h10" stroke-linecap="round
 const typeIcon=todo=>`<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">${todo?'<rect x="2" y="2" width="16" height="16" rx="3.5"/>':'<rect x="3" y="2" width="14" height="16" rx="2"/><path d="M6 7h8M6 10h8M6 13h5"/>'}</svg>`;
 function localDay(){const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
 function dateText(value){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(value);if(!m)return value==='12月4日'?dateText('2026-12-04'):value||'';const today=localDay();return (value===today?'今天，':'')+(m[1]===today.slice(0,4)?'':m[1]+'年')+Number(m[2])+'月'+Number(m[3])+'日'}
-function rowDate(x){if(!x.date)return '';const today=localDay(),overdue=x.date<today,time=x.time||'09:00';return `<span class="row-date ${overdue?'is-overdue':x.date===today?'is-today':''}" title="${overdue?'已过计划时间':'计划时间'}">${esc(dateText(x.date))} ${esc(time)}</span>`}
+const clockIcon=icon('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.6V12l3.2 1.9" stroke-linecap="round"/>');
+const dayIndex=d=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/86400000;
+function dueStatus(at){
+  const now=Date.now(),diff=at-now,abs=Math.abs(diff);
+  if(abs<3600000)return {text:'现在',kind:'now'};
+  const days=dayIndex(new Date(at))-dayIndex(new Date(now));
+  if(days)return {text:`${days>0?'剩余':'过期'}${Math.abs(days)}天`,kind:days>0?'left':'overdue'};
+  return {text:`${diff<0?'过期':'剩余'}${Math.floor(abs/3600000)}小时`,kind:diff<0?'overdue':'left'};
+}
+function dueBadge(x){
+  if(!x.date||x.done)return '';
+  const at=plannedAt(x);if(!Number.isFinite(at))return '';
+  const s=dueStatus(at);
+  return `<span class="row-due is-${s.kind}" data-due="${at}">${clockIcon}<span class="row-due-text">${esc(s.text)}</span></span>`;
+}
+function refreshDueBadges(){
+  for(const el of document.querySelectorAll('.row-due[data-due]')){
+    const at=Number(el.dataset.due);if(!Number.isFinite(at))continue;
+    const s=dueStatus(at);el.className=`row-due is-${s.kind}`;
+    const text=el.querySelector('.row-due-text');if(text&&text.textContent!==s.text)text.textContent=s.text;
+  }
+}
 function timeLabel(stamp,legacy){
   if(stamp&&Number.isFinite(Date.parse(stamp)))return new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(stamp));
   return legacy?legacy+'（仅记录日期）':'未记录';
@@ -245,9 +266,8 @@ async function shareDialog(x){
 function showInfo(x){const dlg=document.createElement('dialog');dlg.className='item-info';dlg.setAttribute('aria-label','条目详情');dlg.innerHTML=`<h3>详情</h3><dl><dt>计划时间</dt><dd>${x.date?esc(dateText(x.date)+' '+(x.time||'09:00')):'未设置'}</dd>${x.done?`<dt>完成时间</dt><dd>${esc(timeLabel(completedAt(x)))}</dd>`:''}<dt>创建时间</dt><dd>${esc(timeLabel(x.createdAt))}</dd><dt>最后编辑时间</dt><dd>${esc(timeLabel(x.updatedAt,x.updated))}</dd></dl><button autofocus>关闭</button>`;document.body.append(dlg);dlg.querySelector('button').onclick=()=>dlg.close();dlg.onclose=()=>dlg.remove();dlg.showModal()}
 function row(x){const prio=effectivePriority(x);let lead=x.t==='TODO'?`<input aria-label="切换任务完成状态${prio?'，'+prio+'优先级':''}" title="${prio?prio+'优先级':'切换完成状态'}" type="checkbox" data-check="${x.id}" ${x.done?'checked':''} ${prio?`data-prio="${esc(prio)}"`:''}>`:`<span class="noteicon">${typeIcon(false)}</span>`;const hideGroup=!query&&((view==='所有'&&todoLayout==='grouped')||view==='所有笔记'||view==='收件箱'||(isNoteView(view)&&view===x.g)||(isNoteView(view)&&view!=='所有笔记'&&view!=='收件箱'&&noteHasSubgroups(view)));const doneView=view==='已完成'&&!query;const doneMeta=doneView&&x.done?`<span class="row-done" title="完成于 ${esc(completedAt(x)?deletedLabel(completedAt(x)):'时间未知')}">${doneClock(completedAt(x))?doneIcon+esc(doneClock(completedAt(x))):'时间未知'}</span>`:'';const meta=[
   doneMeta,
-  doneView?'':rowDate(x),
   x.g&&!hideGroup?`<span class="tagpill">${esc(x.g)}</span>`:''
-].filter(Boolean).join('');return `<div class="item ${x.id===sel?'chosen':''} ${x.done?'done':''}">${lead}<button class="entry" data-item="${x.id}"><b>${esc(x.title||'无标题')}</b><span>${esc(brief(x.body))}</span><small>${meta||(!x.g&&!hideGroup?'收件箱':'')}</small></button></div>`}
+].filter(Boolean).join('');return `<div class="item ${x.id===sel?'chosen':''} ${x.done?'done':''}">${lead}<button class="entry" data-item="${x.id}"><b>${esc(x.title||'无标题')}</b><span>${esc(brief(x.body))}</span><small>${meta||(!x.g&&!hideGroup?'收件箱':'')}</small></button>${dueBadge(x)}</div>`}
 function groupHead(g,count,key,addLabel,addGroup=g){
   return `<div class="group-row"><button class="group" data-fold="${esc(key)}"><span class="chev">${fold.has(key)?'▶':'▼'}</span><span class="gname">${esc(g)}</span><small class="gcount">${count}</small></button><button type="button" class="gadd" data-add-item="${esc(addGroup)}" aria-label="${esc(addLabel)}" title="${esc(addLabel)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button></div>`;
 }
@@ -637,7 +657,7 @@ document.addEventListener('pointerdown',()=>{awaitingForeground=false},true);
 window.addEventListener('focus',()=>requestAnimationFrame(focusOnReturn));
 document.addEventListener('visibilitychange',()=>{if(document.hidden)awaitingForeground=true;else requestAnimationFrame(focusOnReturn)});
 wideNav.addEventListener('change',()=>{if(wideNav.matches)$('.app').dataset.navOpen='false';updateNavToggle()});
-setInterval(updateDocTimes,60000);
+setInterval(()=>{updateDocTimes();refreshDueBadges()},60000);
 $('.detail').addEventListener('scroll',()=>{if(!tocOpen)return;cancelAnimationFrame(tocFrame);tocFrame=requestAnimationFrame(()=>markTocActive())},{passive:true});
 document.addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.isComposing||e.keyCode===229||$('.app').inert||document.querySelector('dialog[open]'))return;
