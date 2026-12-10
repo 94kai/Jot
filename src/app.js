@@ -713,14 +713,13 @@ function removeRepeat(){
   x.repeat=null;changed(x);render();repeatDialog.close();toast('已清除重复');
 }
 
-const todoShortcut=/Mac|iPhone|iPad|iPod/i.test(navigator.platform)?'⌘K':'Ctrl+K';
 function updateComposer(){
   const todo=kind==='TODO',b=$('#kind'),input=$('#newtitle');
   b.innerHTML=typeIcon(todo);
   b.title=b.ariaLabel=todo?'当前为待办，点击切换为笔记':'当前为笔记，点击切换为待办';
   const locked=!canEdit()&&!input.value.length;
   input.readOnly=locked;b.disabled=locked;$('.compose .send').disabled=locked;
-  const noteGroup=!todo&&!query&&noteTopGroups().includes(view)?view:'';input.placeholder=locked?'同步后可添加…':todo?`添加待办…　${todoShortcut}`:noteGroup?`在「${noteGroup}」下新建直属笔记…`:'添加笔记…';$('.compose .send').hidden=!input.value.trim();
+  const noteGroup=!todo&&!query&&noteTopGroups().includes(view)?view:'';input.placeholder=locked?'同步后可添加…':todo?'添加待办…':noteGroup?`在「${noteGroup}」下直接新建笔记…`:'添加笔记…';$('.compose .send').hidden=!input.value.trim();
 }
 $('#newtitle').addEventListener('input',updateComposer);
 function trashNav(){return `<button class="nav ${view==='回收站'&&!query?'active':''}" data-view="回收站"><span class="ic">${icons.trash}</span><span class="nav-label">回收站</span><span class="num" data-trash-count>${trashState==='ready'?trash.length:''}</span></button>`}
@@ -841,7 +840,7 @@ function openLinked(){
   if(!note)fold.delete(x.g||'收件箱');
   else fold.delete('note:'+(x.g||'收件箱'));saveNoteFold();
   kind=note?'笔记':'TODO';
-  sel=x.id;editing=false;page('detail');awaitingForeground=false;
+  sel=x.id;editing=false;page('detail');
   try{history.replaceState(null,'',location.pathname)}catch{}
 }
 
@@ -991,6 +990,7 @@ if(view==='日历'&&e.target.closest('.calendar-page')){
   const day=e.target.closest('[data-cal-day]');if(day){calSelectDay(day.dataset.calDay);return}
 }
 let b=e.target.closest('button');if(!b)return;const d=b.dataset;
+if('help' in d){openHelp(false);return}
 if('aiItem' in d){const x=chosen();if(x)openAi({kind:'item',id:x.id,title:x.title,type:x.t});return}
 if(b.matches(writeControls)&&!canEdit()){toast(lockedHint);return}
 if('trashItem' in d){trashSel=+d.trashItem;page('detail');render();return}
@@ -1086,37 +1086,235 @@ document.addEventListener('change',e=>{const el=e.target;if(el.matches('.titlefi
   changed(x);render();
 });
 $('#q').oninput=e=>{const start=!query&&Boolean(e.target.value.trim());query=e.target.value.trim();if(start)filter='全部';editing=false;if(query&&view==='回收站')view='所有';if(query&&view==='日历'){calendarFromSearch=true;if(calendarOpen)closeCalendarDetail(false);view='所有';page('list')}else if(!query&&calendarFromSearch){calendarFromSearch=false;view='日历';page('calendar')}render()};$('#q').onkeydown=e=>{if(e.key==='Enter')page('list')};
-function quickTodo(){if(focusMode){focusMode=false;applyFocus()}kind='TODO';if(view==='日历'){if(calendarOpen)closeCalendarDetail();calendarKind='TODO';calPaintKind();page('calendar');requestAnimationFrame(calFocusInput);return}if(view==='回收站'||isNoteView(view)||query){view='所有';query='';$('#q').value='';filter='全部';render()}page('list');updateComposer();$('#newtitle').focus()}
 function focusCompose(){
   if(view==='回收站'){view='所有';query='';$('#q').value='';render()}
   page('list');const scope=scopeOf(view);if(scope&&!$('#newtitle').value)kind=scope;
   updateComposer();$('#newtitle').focus();
 }
-// Window activation and tab visibility can both fire for the same return.
-let awaitingForeground=true;
-function focusOnReturn(){
-  if(!awaitingForeground||document.hidden||!document.hasFocus()||$('.app').inert||!canEdit())return;
-  awaitingForeground=false;
-  if(view==='回收站'||view==='日历'||calendarOpen||linkedPending||writing||document.activeElement?.matches('#q,.titlefield,[contenteditable=true]'))return;
-  if(document.querySelector('dialog[open]'))return;
-  // Keep a partially written note draft in its original mode.
-  focusCompose();
+
+const SHORTCUTS=[
+  {id:'go-all',key:'g a',label:'所有',group:'前往',order:10},
+  {id:'go-done',key:'g d',label:'已完成',group:'前往',order:20},
+  {id:'go-notes',key:'g n',label:'所有笔记',group:'前往',order:30},
+  {id:'go-note-group',key:'g N',label:'笔记分组…',group:'前往',order:35},
+  {id:'go-calendar',key:'g c',label:'日历',group:'前往',order:40},
+  {id:'go-inbox',key:'g i',label:'收件箱',group:'前往',order:50},
+  {id:'go-trash',key:'g r',label:'回收站',group:'前往',order:60},
+  {id:'search',key:'/',label:'聚焦搜索',group:'操作',order:100},
+  {id:'add',key:'o',label:'新建',group:'操作',order:110},
+  {id:'help',key:'?',label:'快捷键帮助',group:'操作',order:120},
+  {id:'escape',key:'Esc',label:'逐层退出',group:'退出',order:140},
+];
+const G_SHORTCUTS={a:'go-all',d:'go-done',n:'go-notes',N:'go-note-group',c:'go-calendar',i:'go-inbox',r:'go-trash'};
+const SHORTCUT_USAGE_KEY='jot.shortcuts.usage';
+let shortcutUsage={};
+try{const saved=JSON.parse(localStorage.getItem(SHORTCUT_USAGE_KEY)||'{}');if(saved&&typeof saved==='object'&&!Array.isArray(saved))shortcutUsage=saved}catch{}
+function saveShortcutUsage(){try{localStorage.setItem(SHORTCUT_USAGE_KEY,JSON.stringify(shortcutUsage))}catch{}}
+function countShortcut(id){shortcutUsage[id]=(Number(shortcutUsage[id])||0)+1;saveShortcutUsage()}
+function goView(name){
+  calendarFromSearch=false;
+  if(calendarOpen)closeCalendarDetail(false);
+  view=name;query='';$('#q').value='';editing=false;
+  const scope=scopeOf(view);if(scope&&!$('#newtitle').value)kind=scope;
+  if(name==='回收站'&&trashState==='ready'){trashState='loading';void loadTrash()}
+  page(name==='日历'?'calendar':'list');render();
 }
-window.addEventListener('blur',()=>{awaitingForeground=true});
-document.addEventListener('pointerdown',()=>{awaitingForeground=false},true);
-window.addEventListener('focus',()=>requestAnimationFrame(focusOnReturn));
-document.addEventListener('visibilitychange',()=>{if(document.hidden)awaitingForeground=true;else requestAnimationFrame(focusOnReturn)});
+function focusSearch(){
+  if(wideNav.matches){
+    if($('.app').dataset.navCollapsed==='true'){
+      $('.app').dataset.navCollapsed='false';
+      try{localStorage.setItem('jot.ui.navCollapsed','false')}catch{}
+      updateNavToggle();
+    }
+  }else setNavOpen(true);
+  requestAnimationFrame(()=>{const q=$('#q');if(!q)return;q.focus({preventScroll:true});q.select?.()});
+}
+function shortcutAdd(){
+  if(!canEdit()){toast(lockedHint);return false}
+  if(view==='日历'){
+    if(calendarOpen)closeCalendarDetail();
+    else page('calendar');
+    requestAnimationFrame(calFocusInput);
+    return true;
+  }
+  if(query){query='';$('#q').value='';filter='全部';calendarFromSearch=false}
+  focusCompose();
+  return true;
+}
+let helpDialog=null;
+function helpHTML(){
+  const rows=[...SHORTCUTS].sort((a,b)=>(Number(shortcutUsage[a.id])||0)-(Number(shortcutUsage[b.id])||0)||a.order-b.order);
+  return `<div class="keys-head"><div><h2>键盘快捷键</h2><p>按使用次数从少到多，未用的排在最前；关闭本面板后快捷键生效，按 ? 或 Esc 关闭。</p></div><button type="button" class="keys-x" data-keys-close aria-label="关闭快捷键帮助">×</button></div><div class="keys-body"><div class="keys-list">${rows.map(row=>{
+    const count=Number(shortcutUsage[row.id])||0;
+    return `<div class="keys-row${count?'':' is-zero'}"><kbd>${esc(row.key)}</kbd><span class="keys-label">${esc(row.label)}</span><span class="keys-group">${esc(row.group)}</span><span class="keys-count${count?'':' is-zero'}">${count?`${count} 次`:'未用'}</span></div>`;
+  }).join('')}</div><div class="keys-note"><b>Esc</b> 按层级退出：关闭浮层 → 离开搜索/输入 → 关闭详情/侧栏；搜索框里按 Esc 清空并返回。<br>次数只记录键盘触发，保存在当前浏览器；越不熟悉越靠前。在搜索、新建或正文输入框里字母键用于输入，先按 Esc 再按快捷键。</div></div><div class="keys-foot"><button type="button" data-keys-reset>重置次数</button><span></span><button type="button" data-keys-close>关闭</button></div>`;
+}
+function openHelp(track=true){
+  if(track)countShortcut('help');
+  if(!helpDialog){
+    helpDialog=document.createElement('dialog');
+    helpDialog.className='keys-dialog';
+    helpDialog.setAttribute('aria-label','键盘快捷键');
+    helpDialog.addEventListener('click',e=>{
+      const b=e.target.closest('button');if(!b)return;
+      if('keysClose' in b.dataset){helpDialog.close();return}
+      if('keysReset' in b.dataset){shortcutUsage={};saveShortcutUsage();helpDialog.innerHTML=helpHTML();helpDialog.querySelector('.keys-x')?.focus();toast('已重置快捷键次数')}
+    });
+    helpDialog.addEventListener('keydown',e=>{if(e.key==='Escape'||e.key==='?'||e.key==='？'||(e.code==='Slash'&&e.shiftKey)){e.preventDefault();helpDialog.close()}});
+    helpDialog.onclose=()=>{helpDialog.remove();helpDialog=null};
+    document.body.append(helpDialog);
+  }
+  helpDialog.innerHTML=helpHTML();
+  if(!helpDialog.open)helpDialog.showModal();
+  helpDialog.querySelector('.keys-x')?.focus();
+}
+let gPending=false,gTimer=0,gHintEl=null;
+function ensureGHint(){
+  if(gHintEl)return gHintEl;
+  gHintEl=document.createElement('div');gHintEl.className='g-hint';gHintEl.hidden=true;gHintEl.setAttribute('role','status');gHintEl.setAttribute('aria-live','polite');
+  document.body.append(gHintEl);return gHintEl;
+}
+function clearGPrefix(){gPending=false;clearTimeout(gTimer);if(gHintEl)gHintEl.hidden=true}
+function startGPrefix(){
+  gPending=true;
+  const el=ensureGHint();
+  el.innerHTML='<b>g</b> <kbd>a</kbd> 所有 · <kbd>d</kbd> 已完成 · <kbd>n</kbd> 笔记 · <kbd>N</kbd> 分组 · <kbd>c</kbd> 日历 · <kbd>i</kbd> 收件箱 · <kbd>r</kbd> 回收站 <span class="g-cancel">Esc 取消</span>';
+  el.hidden=false;
+  clearTimeout(gTimer);gTimer=setTimeout(clearGPrefix,4000);
+}
+function runGPrefix(key){
+  if(key==='a'){goView('所有');return true}
+  if(key==='d'){goView('已完成');return true}
+  if(key==='n'){goView('所有笔记');return true}
+  if(key==='N'){openNoteGroups();return true}
+  if(key==='c'){goView('日历');return true}
+  if(key==='i'){goView('收件箱');return true}
+  if(key==='r'){goView('回收站');return true}
+  return false;
+}
+
+const NOTE_GROUP_KEYS='asdfghjklqwertyuiopzxcvbnm';
+let noteGroupsDialog=null,noteGroupMatches=[];
+function noteGroupChoices(){
+  const notes=items.filter(x=>x.t==='笔记');
+  const out=[];
+  for(const top of noteTopGroups()){
+    out.push({label:top,kind:'一级',view:top,path:top,top,count:notes.filter(x=>x.g===top||(x.g||'').startsWith(top+notePathSep)).length});
+    for(const path of noteSubGroups(top)){
+      out.push({label:`${top} / ${path.slice(top.length+notePathSep.length)}`,kind:'二级',view:top,path,top,count:notes.filter(x=>x.g===path).length});
+    }
+  }
+  return out;
+}
+function renderNoteGroupList(){
+  if(!noteGroupsDialog)return;
+  noteGroupMatches=noteGroupChoices();
+  const list=noteGroupsDialog.querySelector('[data-ng-list]');
+  list.innerHTML=noteGroupMatches.length?noteGroupMatches.map((c,i)=>{
+    const key=NOTE_GROUP_KEYS[i]||'';
+    return `<button type="button" class="ng-row" data-ng-go="${i}">${key?`<kbd class="ng-key">${key}</kbd>`:'<span class="ng-key"></span>'}<span class="ng-label">${esc(c.label)}</span><span class="ng-kind">${esc(c.kind)}</span><span class="ng-count">${c.count}</span></button>`;
+  }).join(''):'<div class="ng-empty">还没有笔记分组</div>';
+}
+function goNoteGroup(index){
+  const choice=noteGroupMatches[index];if(!choice)return;
+  const dlg=noteGroupsDialog;if(dlg)dlg.close();
+  if(choice.path&&choice.path!==choice.view){
+    goView(choice.top);
+    const key='note:'+choice.path;
+    if(fold.has(key)){fold.delete(key);saveNoteFold();render()}
+    requestAnimationFrame(()=>{
+      const row=[...document.querySelectorAll('[data-fold]')].find(el=>el.dataset.fold===key);
+      if(!row)return;
+      row.focus({preventScroll:true});
+      row.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+    });
+  }else goView(choice.view);
+}
+function openNoteGroups(){
+  if(!noteGroupsDialog){
+    const dlg=document.createElement('dialog');
+    dlg.className='keys-dialog ng-dialog';
+    dlg.setAttribute('aria-label','笔记分组');
+    dlg.innerHTML='<div class="keys-head"><div><h2>笔记分组</h2><p>按字母直达，Esc 关闭。</p></div><button type="button" class="keys-x" data-ng-close aria-label="关闭笔记分组">×</button></div><div class="keys-body"><div class="ng-list" data-ng-list></div></div>';
+    dlg.addEventListener('click',e=>{
+      const b=e.target.closest('button');if(!b)return;
+      if('ngClose' in b.dataset){dlg.close();return}
+      if('ngGo' in b.dataset)goNoteGroup(Number(b.dataset.ngGo)||0);
+    });
+    dlg.addEventListener('keydown',e=>{
+      if(e.key==='Escape'){e.preventDefault();dlg.close();return}
+      if(e.metaKey||e.ctrlKey||e.altKey)return;
+      const index=NOTE_GROUP_KEYS.indexOf(e.key.toLowerCase());
+      if(index>=0&&noteGroupMatches[index]){e.preventDefault();goNoteGroup(index)}
+    });
+    dlg.onclose=()=>{dlg.remove();noteGroupsDialog=null;noteGroupMatches=[]};
+    document.body.append(dlg);
+    noteGroupsDialog=dlg;
+  }
+  const dlg=noteGroupsDialog;
+  renderNoteGroupList();
+  if(!dlg.open)dlg.showModal();
+  requestAnimationFrame(()=>dlg.querySelector('.ng-row')?.focus());
+}
 wideNav.addEventListener('change',()=>{if(wideNav.matches)$('.app').dataset.navOpen='false';updateNavToggle()});
 setInterval(()=>{updateDocTimes();refreshDueBadges();const today=localDay();if(today!==calToday){calToday=today;if(view==='日历')renderCalendar()}},60000);
 $('.detail').addEventListener('scroll',()=>{if(!tocOpen)return;cancelAnimationFrame(tocFrame);tocFrame=requestAnimationFrame(()=>markTocActive())},{passive:true});
 document.addEventListener('keydown',e=>{
-  if(e.defaultPrevented||e.isComposing||e.keyCode===229||$('.app').inert||document.querySelector('dialog[open]'))return;
-  if((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='k'){
-    e.preventDefault();e.stopPropagation();if(!e.repeat){if(canEdit())quickTodo();else toast(lockedHint)}return;
+  if(e.defaultPrevented||$('.app').inert||document.querySelector('dialog[open]'))return;
+  const target=e.target;
+  const typing=Boolean(target.isContentEditable)||Boolean(target.closest?.('[contenteditable=true]'))||target.matches?.('textarea,select')||(target.matches?.('input')&&!['checkbox','radio','button','submit','range','color'].includes(target.type));
+  if(typing){
+    if(e.isComposing||e.keyCode===229)return;
+    if(e.key==='Escape'){
+      e.preventDefault();
+      if(target.id==='q'){
+        if(query){query='';target.value='';if(calendarFromSearch){calendarFromSearch=false;view='日历';page('calendar')}render()}
+        target.blur();
+        if(!wideNav.matches)setNavOpen(false);
+      }else target.blur();
+      countShortcut('escape');
+      return;
+    }
+    return;
   }
-  if(e.key==='Escape'){const m=document.querySelector('.detail-actions details[open]');if(m){m.open=false;m.querySelector('summary').focus();return}if(tocOpen){setTocOpen(false);$('.toc-toggle')?.focus();return}if(focusMode){focusMode=false;applyFocus();return}if(calendarOpen){closeCalendarDetail();return}if(navOpen())setNavOpen(false)}
+  const key=e.key;
+  const code=e.code||'';
+  const codeLetter=/^Key[A-Z]$/.test(code)?code.slice(3).toLowerCase():'';
+  const letter=/^[a-zA-Z]$/.test(key)?key.toLowerCase():'';
+  if(gPending){
+    if(['Shift','Control','Alt','Meta','CapsLock','AltGraph','OS'].includes(key)){e.preventDefault();return}
+    e.preventDefault();clearGPrefix();
+    if(key==='Escape')return;
+    const gLetter=codeLetter||letter;
+    const gKey=gLetter==='n'&&(e.shiftKey||key==='N')?'N':gLetter;
+    if(!e.metaKey&&!e.ctrlKey&&!e.altKey&&G_SHORTCUTS[gKey]&&(gKey==='N'||!e.shiftKey)&&runGPrefix(gKey)){countShortcut(G_SHORTCUTS[gKey]);return}
+    // 不是 g 组合键时不要吞掉；继续按普通快捷键处理，例如 g 后误按 ?。
+  }
+  if((letter==='g'||codeLetter==='g')&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey){
+    e.preventDefault();e.stopPropagation();startGPrefix();return;
+  }
+  if((key==='/'||key==='／'||(code==='Slash'&&!e.shiftKey))&&!e.metaKey&&!e.ctrlKey&&!e.altKey){
+    e.preventDefault();e.stopPropagation();focusSearch();countShortcut('search');return;
+  }
+  if((letter==='o'||codeLetter==='o')&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey){
+    e.preventDefault();e.stopPropagation();if(shortcutAdd())countShortcut('add');return;
+  }
+  if((key==='?'||key==='？'||(code==='Slash'&&e.shiftKey))&&!e.metaKey&&!e.ctrlKey&&!e.altKey){
+    e.preventDefault();e.stopPropagation();openHelp(true);return;
+  }
+  if(e.key==='Escape'){
+    const m=document.querySelector('.detail-actions details[open]');
+    if(m){m.open=false;m.querySelector('summary').focus();countShortcut('escape');return}
+    if(tocOpen){setTocOpen(false);$('.toc-toggle')?.focus();countShortcut('escape');return}
+    if(focusMode){focusMode=false;applyFocus();countShortcut('escape');return}
+    if(calendarOpen){closeCalendarDetail();countShortcut('escape');return}
+    if(matchMedia('(width < 600px)').matches&&$('.app').dataset.page==='detail'){page('list');countShortcut('escape');return}
+    if(navOpen()){setNavOpen(false);countShortcut('escape')}
+    return;
+  }
   if(view==='日历'&&!calendarOpen&&(e.key==='ArrowLeft'||e.key==='ArrowRight')&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.target.closest?.('input,textarea,select,[contenteditable=true]')){e.preventDefault();calShift(e.key==='ArrowLeft'?-1:1);return}
 },true);
+document.addEventListener('pointerdown',()=>{if(gPending)clearGPrefix()},true);
 function quickAdd(title,body=''){
   const scope=scopeOf(view);
   const x=add({t:kind,title,g:!query&&kind==='笔记'&&noteTopGroups().includes(view)?view:'',body});
@@ -1159,7 +1357,7 @@ mountAi({
     if(served&&api)await api.syncPending(id);
   }
 });
-if(served){setupDeviceSettings(toast);items.length=0;$('.app').inert=true;connect(items,ids=>{$('.app').inert=false;render(ids);focusOnReturn()},groups,settleInput).then(service=>{
-  api=service;api.onAccessChange?.(()=>{applyAccess();focusOnReturn()});applyAccess();focusOnReturn();
-})}else{render();focusOnReturn()}
+if(served){setupDeviceSettings(toast);items.length=0;$('.app').inert=true;connect(items,ids=>{$('.app').inert=false;render(ids)},groups,settleInput).then(service=>{
+  api=service;api.onAccessChange?.(()=>applyAccess());applyAccess();
+})}else{render()}
 void pruneUndo();
