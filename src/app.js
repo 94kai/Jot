@@ -309,20 +309,6 @@ function openListEntry(){
   sel=id;editing=false;page('detail');render();
   return true;
 }
-function toggleListEntry(){
-  const id=currentListId();if(!id)return false;
-  const item=document.querySelector(`.entry[data-item="${id}"]`)?.closest('.item');if(!item)return false;
-  const box=item.querySelector('input[data-check]');
-  if(!box){toast('这条是笔记，没有完成状态');return false}
-  if(box.disabled){toast(lockedHint);return false}
-  const index=visibleListItems().findIndex(el=>listItemId(el)===id);
-  box.click();
-  const rest=visibleListItems();
-  if(rest.length&&!rest.some(el=>listItemId(el)===id)){
-    listCursor=listItemId(rest[Math.min(Math.max(index,0),rest.length-1)]);
-  }
-  paintListCursor(true);return true;
-}
 function groupHead(g,count,key,addLabel,addGroup=g){
   return `<div class="group-row"><button class="group" data-fold="${esc(key)}"><span class="chev">${fold.has(key)?'▶':'▼'}</span><span class="gname">${esc(g)}</span><small class="gcount">${count}</small></button><button type="button" class="gadd" data-add-item="${esc(addGroup)}" aria-label="${esc(addLabel)}" title="${esc(addLabel)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button></div>`;
 }
@@ -1162,7 +1148,6 @@ const SHORTCUTS=[
   {id:'list-top',key:'g g',label:'列表第一项',group:'列表',order:210},
   {id:'list-bottom',key:'G',label:'列表最后一项',group:'列表',order:220},
   {id:'list-open',key:'Enter',label:'打开当前条目',group:'列表',order:230},
-  {id:'list-toggle',key:'x',label:'完成 / 取消待办',group:'列表',order:240},
 ];
 const G_SHORTCUTS=Object.fromEntries(SHORTCUTS.filter(row=>row.gKey).map(row=>[row.gKey,row.id]));
 const SHORTCUT_USAGE_KEY='jot.shortcuts.usage';
@@ -1400,9 +1385,6 @@ document.addEventListener('keydown',e=>{
   }
   if(onList&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&key==='G'){
     e.preventDefault();e.stopPropagation();listCursorEnd(true);countShortcut('list-bottom');return;
-  }
-  if(onList&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey&&(letter==='x'||codeLetter==='x')){
-    e.preventDefault();e.stopPropagation();if(toggleListEntry())countShortcut('list-toggle');return;
   }
   if(onList&&key==='Enter'&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!target.closest?.('button,a,summary')){
     e.preventDefault();e.stopPropagation();if(openListEntry())countShortcut('list-open');return;
