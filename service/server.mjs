@@ -314,14 +314,19 @@ try{
     flushDir(trash);flushDir(notes);flushDir(root);audit('delete',id,current.rev);return send(200,{ok:true})}
   if(match&&req.method==='PUT'){
     const id=Number(match[1]);let x;try{x=JSON.parse(await bytes(req,4*1024*1024))}catch(e){if(e.code===413)throw e;fail(400,'JSON 格式错误')}
+    const prev=fs.existsSync(notePath(id))?read(id):null;
+    if(x&&prev)for(const k of ['repeat','calendar','lunar','remind','allDay'])if(x[k]===undefined)x[k]=prev[k];
     if(x&&typeof x.time!=='string')x.time='';
     if(x&&x.date&&!x.time)x.time='09:00';
     const sets=catalog();
-    if(!x||!Number.isSafeInteger(id)||x.id!==id||!Number.isInteger(x.rev)||!['TODO','笔记'].includes(x.t)||!['','中','高','低'].includes(x.p)||(x.g!==''&&!sets[x.t==='TODO'?'todo':'note'].includes(x.g))||typeof x.title!=='string'||typeof x.body!=='string'||!['done','next'].every(k=>typeof x[k]==='boolean')||(x.doneAt!==undefined&&x.doneAt!==''&&(typeof x.doneAt!=='string'||!Number.isFinite(Date.parse(x.doneAt))))||!Number.isFinite(x.no)||typeof x.date!=='string'||!/^$|^\d{4}-\d{2}-\d{2}$/.test(x.date)||!/^$|^([01]\d|2[0-3]):[0-5]\d$/.test(x.time))fail(400,'条目格式错误');
-    const prev=fs.existsSync(notePath(id))?read(id):null;
+    if(!x||![ 'TODO','笔记','日程' ].includes(x.t))fail(400,'条目格式错误');
+    if(x.t==='日程'){x.g='';x.p='';x.done=false;x.doneAt='';x.next=false;x.no=0;x.calendar=x.calendar==='lunar'?'lunar':'solar';x.allDay=Boolean(x.allDay);x.remind=Array.isArray(x.remind)?[...new Set(x.remind.filter(n=>Number.isInteger(n)&&n>=0&&n<=30))]:[]}
+    const repeatOK=x.repeat==null||(typeof x.repeat==='object'&&['DAILY','WEEKLY','MONTHLY','YEARLY'].includes(x.repeat.freq)&&Number.isInteger(x.repeat.interval)&&x.repeat.interval>=1&&x.repeat.interval<=365&&(!x.repeat.until||/^\d{4}-\d{2}-\d{2}$/.test(x.repeat.until)));
+    const lunarOK=x.lunar==null||(typeof x.lunar==='object'&&Number.isInteger(x.lunar.month)&&x.lunar.month>=1&&x.lunar.month<=12&&Number.isInteger(x.lunar.day)&&x.lunar.day>=1&&x.lunar.day<=30&&typeof x.lunar.leap==='boolean');
+    if(!Number.isSafeInteger(id)||x.id!==id||!Number.isInteger(x.rev)||!['','中','高','低'].includes(x.p)||(x.g!==''&&!sets[x.t==='TODO'?'todo':'note'].includes(x.g))||typeof x.title!=='string'||typeof x.body!=='string'||!['done','next'].every(k=>typeof x[k]==='boolean')||(x.doneAt!==undefined&&x.doneAt!==''&&(typeof x.doneAt!=='string'||!Number.isFinite(Date.parse(x.doneAt))))||!Number.isFinite(x.no)||typeof x.date!=='string'||!/^$|^\d{4}-\d{2}-\d{2}$/.test(x.date)||!/^$|^([01]\d|2[0-3]):[0-5]\d$/.test(x.time)||!repeatOK||!lunarOK||(x.t==='日程'&&(!x.date||(x.calendar==='lunar'&&!x.lunar))))fail(400,'条目格式错误');
     if((prev?.rev??0)!==x.rev||(!prev&&fs.existsSync(trashPath(id))))return send(409,{current:prev});
     if(x.next&&(x.done||x.t!=='TODO'||all().filter(y=>y.next&&!y.done&&y.id!==id).length>=3))fail(422,'接下来最多三条未完成待办');
-    const meta=Object.fromEntries(['id','t','title','g','p','date','time','done','doneAt','next','no'].map(k=>[k,x[k]]));if(x.doneAt===undefined&&prev?.doneAt)meta.doneAt=prev.doneAt;if(!x.done)meta.doneAt='';const now=new Date().toISOString();meta.createdAt=prev?.createdAt||(Number.isFinite(Date.parse(x.createdAt))?new Date(x.createdAt).toISOString():now);meta.updatedAt=Number.isFinite(Date.parse(x.updatedAt))?new Date(x.updatedAt).toISOString():now;meta.rev=x.rev+1;
+    const meta=Object.fromEntries(['id','t','title','g','p','date','time','done','doneAt','next','no'].map(k=>[k,x[k]]));for(const k of ['repeat','calendar','lunar','remind','allDay'])if(x[k]!==undefined)meta[k]=x[k];if(x.doneAt===undefined&&prev?.doneAt)meta.doneAt=prev.doneAt;if(!x.done)meta.doneAt='';const now=new Date().toISOString();meta.createdAt=prev?.createdAt||(Number.isFinite(Date.parse(x.createdAt))?new Date(x.createdAt).toISOString():now);meta.updatedAt=Number.isFinite(Date.parse(x.updatedAt))?new Date(x.updatedAt).toISOString():now;meta.rev=x.rev+1;
     writeNote(meta,x.body,prev);logChange(id);audit(prev?'update':'create',id,meta.rev);return send(200,{rev:meta.rev})}
   const file=url.match(/^\/api\/assets\/([a-f0-9-]{36}\.([a-z]+))$/);if(file&&Object.hasOwn(mime,file[2])){const dest=path.join(assets,file[1]);if(req.method==='GET'&&fs.existsSync(dest))return send(200,fs.readFileSync(dest),mime[file[2]]);if(req.method==='PUT'){const b=await bytes(req,20*1024*1024);if(!fs.existsSync(dest))atomic(dest,b);else if(!fs.readFileSync(dest).equals(b))fail(409,'附件名称冲突');return send(200,{ok:true})}}
   fail(404,'未找到资源');

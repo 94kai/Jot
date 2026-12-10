@@ -11,6 +11,7 @@
     "@milkdown/kit": "^7.23.1",
     "dompurify": "^3.5.1",
     "esbuild": "^0.28.2",
+    "lunar-javascript": "^1.7.9",
     "marked": "^15.0.12",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

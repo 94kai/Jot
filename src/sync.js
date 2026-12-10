@@ -5,7 +5,8 @@ import {deviceHeaders} from './device.js';
 import {splitLegacyGroups} from '../shared/groups.js';
 
 export const newID=()=>crypto.getRandomValues(new Uint32Array(1))[0]*1048576+Math.floor(Math.random()*1048575)+1;
-const sameContent=(a,b)=>['t','title','body','g','p','date','time','done','doneAt','next','no','createdAt','updatedAt'].every(k=>a[k]===b[k]);
+const sameJSON=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
+const sameContent=(a,b)=>['t','title','body','g','p','date','time','done','doneAt','next','no','createdAt','updatedAt'].every(k=>a[k]===b[k])&&['repeat','calendar','lunar','remind','allDay'].every(k=>sameJSON(a[k],b[k]));
 async function check(r){if(!r.ok){const data=await r.json().catch(()=>({}));throw Object.assign(Error(data.message||`服务端返回 ${r.status}`),{status:r.status})}return r.json()}
 
 export async function connect(items,render,groups,settleInput=()=>{}){

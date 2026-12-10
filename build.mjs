@@ -14,7 +14,7 @@ const options = {
   jsx: 'automatic',
   define: { 'process.env.NODE_ENV': '"production"' },
 };
-const [bundle, shareBundle, shell, shareShell, styles, historyStyles, trashStyles, aiStyles] = await Promise.all([
+const [bundle, shareBundle, shell, shareShell, styles, historyStyles, trashStyles, aiStyles, calendarStyles] = await Promise.all([
   build({ ...options, entryPoints: ['src/app.js'] }),
   build({ ...options, entryPoints: ['src/share.js'] }),
   readFile(new URL('src/shell.html', root), 'utf8'),
@@ -23,11 +23,12 @@ const [bundle, shareBundle, shell, shareShell, styles, historyStyles, trashStyle
   readFile(new URL('src/history.css', root), 'utf8'),
   readFile(new URL('src/trash.css', root), 'utf8'),
   readFile(new URL('src/ai/ai.css', root), 'utf8'),
+  readFile(new URL('src/calendar.css', root), 'utf8'),
 ]);
 const inline = text => text.replace(/<\/script/gi, () => '<\\/script');
 const script = inline(bundle.outputFiles[0].text);
 const shareScript = inline(shareBundle.outputFiles[0].text);
 const shellStyle = shell.match(/<style>([\s\S]*?)<\/style>/)?.[1] || '';
 await mkdir(new URL('dist/', root), { recursive: true });
-await writeFile(new URL('dist/index.html', root), `${shell}<style>${styles}\n${historyStyles}\n${trashStyles}\n${aiStyles}</style><script>${script}</script></html>`);
+await writeFile(new URL('dist/index.html', root), `${shell}<style>${styles}\n${historyStyles}\n${trashStyles}\n${aiStyles}\n${calendarStyles}</style><script>${script}</script></html>`);
 await writeFile(new URL('dist/share.html', root), `${shareShell}<style>${shellStyle}\n${styles}</style><script>${shareScript}</script></html>`);

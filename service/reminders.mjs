@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {eventOccurrences,addDays,dateKey} from '../shared/recurrence.js';
 
 const CHECK_MS=30*1000;
 // 服务端重启或短暂离线后，只补发最近两小时的提醒；更早的静默记为已处理。
@@ -93,6 +94,7 @@ export function startReminders({root,readAll,log=console}){
       }
       warned=false;
       for(const x of readAll()){
+        if(x.t==='日程'){await remindEvent(x,now);continue}
         if(!x.date||x.done)continue;
         const hm=clock.test(x.time||'')?x.time:DEFAULT_TIME;
         const dueAt=new Date(`${x.date}T${hm}:00`).getTime();
@@ -116,6 +118,37 @@ export function startReminders({root,readAll,log=console}){
     }catch(error){
       log.error?.(`Jot 提醒检查失败：${error.message}`);
     }finally{busy=false}
+  }
+
+  async function remindEvent(x,now){
+    if(!x.date||x.done||!Array.isArray(x.remind)||!x.remind.length)return;
+    const leads=[...new Set(x.remind.map(Number).filter(n=>Number.isInteger(n)&&n>=0&&n<=30))];
+    if(!leads.length)return;
+    const hm=x.allDay?DEFAULT_TIME:clock.test(x.time||'')?x.time:DEFAULT_TIME;
+    const today=dateKey(new Date(now));
+    const start=addDays(today,-2),end=addDays(today,Math.max(...leads)+2);
+    for(const occurrence of eventOccurrences(x,start,end)){
+      for(const lead of leads){
+        const reminderDate=addDays(occurrence,-lead);
+        const dueAt=new Date(`${reminderDate}T${hm}:00`).getTime();
+        if(!Number.isFinite(dueAt)||dueAt>now)continue;
+        const key=`${x.id}@${occurrence}@${lead}`,entry=state[key];
+        if(entry?.ok)continue;
+        if(entry&&now-(Date.parse(entry.at)||0)<RETRY_MS)continue;
+        // 服务离线太久不补发；系列在提醒日期之后才创建也不补发。
+        if(now-dueAt>GRACE_MS||Date.parse(x.createdAt)>dueAt){
+          state[key]={at:new Date().toISOString(),ok:true,skipped:true};save();continue;
+        }
+        try{
+          const result=await push(message({...x,date:occurrence},hm));
+          state[key]={at:new Date().toISOString(),ok:true};save();
+          log.log?.(`Jot 日程提醒已发送：${x.title||'无标题'}（${occurrence} ${hm}，提前 ${lead} 天）pushid=${result.pushid}`);
+        }catch(error){
+          state[key]={at:new Date().toISOString(),ok:false};save();
+          log.error?.(`Jot 日程提醒发送失败：${error.message}`);
+        }
+      }
+    }
   }
 
   const timer=setInterval(()=>void tick(),CHECK_MS);
