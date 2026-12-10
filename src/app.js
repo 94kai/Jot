@@ -668,12 +668,13 @@ function ensureRepeatDialog(){
   if(repeatDialog)return repeatDialog;
   const dlg=document.createElement('dialog');
   dlg.className='repeat-dialog';
-  dlg.innerHTML='<form data-rp-form><div class="rp-head"><h2>重复与时间</h2><button type="button" class="ev-close" data-rp-close aria-label="关闭">×</button></div><div class="rp-body"><div class="rp-grid"><label class="ev-field"><span>日期</span><input type="date" data-rp-date></label><label class="ev-field"><span>时间</span><input type="time" data-rp-time></label></div><label class="ev-field"><span>重复</span><select data-rp-freq><option value="">不重复</option><option value="DAILY">每天</option><option value="WEEKLY">每周</option><option value="MONTHLY">每月</option><option value="YEARLY">每年</option></select></label><label class="ev-field"><span>间隔</span><input type="number" min="1" max="365" data-rp-interval value="1"></label><label class="ev-field"><span>结束日期（可空）</span><input type="date" data-rp-until></label><p class="ev-hint">完成后会推进到下一次，超过结束日期后自动停止；日期和时间也可以在这里一起改。</p></div><div class="rp-foot"><button type="button" data-rp-remove>清除重复</button><span></span><button type="button" data-rp-close>取消</button><button type="submit" class="ev-primary">保存</button></div></form>';
+  dlg.innerHTML='<form data-rp-form><div class="rp-head"><h2>重复与时间</h2><button type="button" class="ev-close" data-rp-close aria-label="关闭">×</button></div><div class="rp-body"><div class="rp-grid"><label class="ev-field"><span>日期</span><input type="date" data-rp-date></label><label class="ev-field"><span>时间</span><input type="time" data-rp-time></label></div><label class="ev-field"><span>重复</span><select data-rp-freq><option value="">不重复</option><option value="DAILY">每天</option><option value="WEEKLY">每周</option><option value="MONTHLY">每月</option><option value="YEARLY">每年</option></select></label><label class="ev-field"><span>间隔</span><input type="number" min="1" max="365" data-rp-interval value="1"></label><label class="ev-field"><span>结束日期（可空）</span><input type="date" data-rp-until></label><p class="ev-hint">完成后会推进到下一次，超过结束日期后自动停止；日期和时间也可以在这里一起改。</p></div><div class="rp-foot"><button type="button" data-rp-remove>清除重复</button><button type="button" data-rp-clear-time title="清除日期、时间和重复">清除时间</button><span></span><button type="button" data-rp-close>取消</button><button type="submit" class="ev-primary">保存</button></div></form>';
   document.body.append(dlg);
   dlg.addEventListener('click',e=>{
     const b=e.target.closest('button');if(!b)return;
     if('rpClose' in b.dataset){dlg.close();return}
     if('rpRemove' in b.dataset){removeRepeat();return}
+    if('rpClearTime' in b.dataset){removeWhen();return}
   });
   dlg.addEventListener('submit',e=>{if(!e.target.matches('[data-rp-form]'))return;e.preventDefault();saveRepeat()});
   dlg.onclose=()=>{repeatDialog=null;repeatTarget=0;dlg.remove()};
@@ -711,6 +712,12 @@ function removeRepeat(){
   const date=repeatDialog.querySelector('[data-rp-date]').value||'';
   if(date){x.date=date;x.time=repeatDialog.querySelector('[data-rp-time]').value||'09:00'}
   x.repeat=null;changed(x);render();repeatDialog.close();toast('已清除重复');
+}
+function removeWhen(){
+  const x=items.find(v=>v.id===repeatTarget);if(!x||!repeatDialog)return;
+  const hadRepeat=Boolean(x.repeat);
+  x.date='';x.time='';x.repeat=null;
+  changed(x);render();repeatDialog.close();toast(hadRepeat?'已清除时间和重复':'已清除时间');
 }
 
 function updateComposer(){
