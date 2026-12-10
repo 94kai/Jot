@@ -40,20 +40,35 @@
   .g-hint{bottom:calc(14px + env(safe-area-inset-bottom));font-size:11px}
 }
 
-.ng-dialog{width:min(480px,calc(100vw - 24px))}
-.ng-dialog .keys-body{max-height:calc(88dvh - 96px)}
-.ng-list{display:flex;flex-direction:column;gap:1px}
-.ng-row{display:grid;grid-template-columns:24px minmax(0,1fr) auto auto;align-items:center;gap:9px;width:100%;padding:9px 8px;border-radius:8px;color:var(--ink);text-align:left}
-.ng-row:hover,.ng-row:focus-visible{background:var(--wash)}
-.ng-row:focus-visible{outline:2px solid var(--green);outline-offset:-1px}
-.ng-key{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 3px;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--faint);font:10px/1 ui-monospace,monospace;text-align:center}
-.ng-key-empty{border:0;background:none}
-.ng-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
-.ng-kind{font-size:10px;color:var(--faint);border:1px solid var(--line2);border-radius:10px;padding:1px 6px;white-space:nowrap}
-.ng-count{min-width:24px;text-align:right;color:var(--faint);font:10.5px/1.5 ui-monospace,monospace}
-.ng-empty{padding:26px 10px;text-align:center;color:var(--faint);font-size:12.5px}
+.note-scroll .nav-key{display:inline-grid;place-items:center;min-width:17px;height:17px;margin-left:1px;padding:0 4px;border:1px solid color-mix(in srgb,var(--green) 28%,var(--line));border-radius:4px;background:var(--wash);color:var(--green);font:10px/1 ui-monospace,monospace;flex:none}
+
+ /* 列表键盘光标：低对比底色 + 细边框，避免整行描边太重 */
+.rows .item{transition:background .12s,border-color .12s}
+.rows .item.cursor{background:color-mix(in srgb,var(--green) 6%,var(--card));border-color:color-mix(in srgb,var(--green) 24%,var(--line));box-shadow:0 1px 2px rgba(20,32,26,.04)}
+.side .g-key,.side-head .g-key{display:inline-grid;place-items:center;min-width:17px;height:17px;margin-left:1px;padding:0 4px;border:1px solid color-mix(in srgb,var(--green) 28%,var(--line));border-radius:4px;background:var(--wash);color:var(--green);font:10px/1 ui-monospace,monospace;flex:none}
+
+.keys-practice{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;padding:10px 12px;border:1px solid var(--line2);border-radius:10px;background:var(--wash)}
+.keys-practice>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.keys-practice b{font-size:12.5px;color:var(--ink)}
+.keys-practice span{font-size:11px;color:var(--faint);line-height:1.5}
+.keys-practice button{flex:none;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--mut);font-size:12px}
+.keys-practice button:hover{border-color:var(--green);color:var(--green)}
+.practice-hint{position:fixed;left:50%;bottom:calc(22px + env(safe-area-inset-bottom));z-index:30;max-width:min(680px,calc(100vw - 24px));transform:translateX(-50%);padding:10px 14px;border:1px solid color-mix(in srgb,var(--green) 30%,var(--line));border-radius:10px;background:var(--card);color:var(--mut);box-shadow:0 12px 40px rgba(20,32,26,.2);font-size:12px;line-height:1.7;text-align:center;pointer-events:none}
+.practice-hint[hidden]{display:none}
+.practice-hint b{color:var(--green);font:600 12px/1 ui-monospace,monospace;margin-right:5px}
+.practice-hint kbd{display:inline-block;min-width:18px;padding:1px 4px;border:1px solid var(--line);border-radius:4px;background:var(--wash);color:var(--ink);font:10.5px/1.5 ui-monospace,monospace;text-align:center}
+.practice-typed{margin-left:7px;color:var(--green);font:10.5px/1.5 ui-monospace,monospace}
+.practice-hint .g-cancel{color:var(--faint);margin-left:6px}
 @media(max-width:560px){
-  .ng-dialog .keys-body{max-height:calc(92dvh - 90px)}
-  .ng-row{grid-template-columns:22px minmax(0,1fr) auto;padding:9px 6px}
-  .ng-kind{display:none}
+  .keys-practice{align-items:flex-start;flex-direction:column;gap:7px}
+  .keys-practice button{align-self:flex-end}
+  .practice-hint{bottom:calc(14px + env(safe-area-inset-bottom));font-size:11px}
 }
+
+
+/* 正文编辑态：绿色光标 + 整个右侧详情面板淡绿 */
+.ProseMirror{caret-color:var(--green)}
+.ProseMirror ::selection{background:color-mix(in srgb,var(--green) 18%,transparent)}
+.detail{transition:background-color .16s}
+.detail:has(.writing-area:focus-within .ProseMirror[contenteditable="true"]){background:color-mix(in srgb,var(--green) 6%,var(--paper))}
+.detail:has(.writing-area:focus-within .ProseMirror[contenteditable="true"]) header{background:color-mix(in srgb,var(--green) 6%,var(--paper))}
