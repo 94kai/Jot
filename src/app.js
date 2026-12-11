@@ -68,6 +68,7 @@ let linkedPending=Number.isSafeInteger(linkedParam)&&linkedParam>0?linkedParam:0
 const nextCount=()=>items.filter(x=>x.next&&!x.done).length;
 const effectivePriority=x=>x.t==='TODO'?(x.next&&!x.done?'接下来':x.p||''):'';
 const match=(x,v)=>{
+  if(v==='最近')return true;
   if(v==='所有')return x.t==='TODO';
   if(v==='已完成')return x.t==='TODO'&&x.done;
   if(v==='所有笔记')return x.t==='笔记';
@@ -84,6 +85,7 @@ const byType=(x,v=view)=>{
   return x.t!=='TODO'||!isTodoView(v)||v==='已完成'||completedShown()||!x.done;
 };
 const modifiedAt=x=>Date.parse(x.updatedAt)||0;
+const recentAt=x=>Date.parse(x.updatedAt)||Date.parse(x.createdAt)||0;
 const completedAt=x=>x.doneAt||x.updatedAt||'';
 const completedSort=x=>Date.parse(completedAt(x))||0;
 const priorityRank=x=>{if(x.t==='TODO'&&x.next&&!x.done)return -1;const i=pr.indexOf(x.p);return i<0?pr.length:i};
@@ -96,6 +98,7 @@ const todoOrder=(m,n)=>{
 };
 const visible=()=>{
   const a=items.filter(x=>byType(x)&&(query?(x.title+' '+x.body).toLowerCase().includes(query.toLowerCase()):match(x,view)));
+  if(view==='最近'&&!query)return a.sort((m,n)=>recentAt(n)-recentAt(m)||n.id-m.id);
   if(view==='已完成'&&!query)return a.sort((m,n)=>completedSort(n)-completedSort(m));
   if(query?filter==='笔记':isNoteView(view))return a.sort((m,n)=>modifiedAt(n)-modifiedAt(m));
   if(query?filter==='TODO':isTodoView(view))return a.sort(todoOrder);
@@ -124,7 +127,7 @@ $('.nav-scrim').onclick=()=>setNavOpen(false);
 updateNavToggle();
 let timer;function toast(s){$('.toast').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('.toast').textContent='',2200)}
 const canvas=document.createElement('canvas');canvas.width=900;canvas.height=230;const c=canvas.getContext('2d');c.fillStyle='#e2e7bd';c.fillRect(0,0,900,230);c.fillStyle='#294f3c';c.save();c.translate(762,138);c.rotate(.44);c.beginPath();c.ellipse(0,0,152,222,0,0,Math.PI*2);c.clip();for(let i=-170;i<170;i+=16)c.fillRect(i,-240,9,480);c.restore();c.fillStyle='#294f3c';c.font='bold 20px ui-monospace,monospace';c.fillText('PAPER WALK   /   VOL. 04',38,56);c.font='bold 58px Songti SC,serif';c.fillText('纸上漫游',34,132);c.font='21px sans-serif';c.fillText('独立出版物展　·　周末特别场',38,184);const pic=canvas.toDataURL('image/png');
-const icons={all:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',done:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></svg>',trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>',calendar:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3.4V7M16 3.4V7"/><path d="M7.8 14h2M14 14h2M7.8 17.4h2" stroke-width="1.6"/></svg>'};
+const icons={all:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',done:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></svg>',trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>',recent:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.7V12l3 1.9"/></svg>',calendar:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3.4V7M16 3.4V7"/><path d="M7.8 14h2M14 14h2M7.8 17.4h2" stroke-width="1.6"/></svg>'};
 const noteIcons={
   all:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3.4 8.2 4.3-8.2 4.3L3.8 7.7z"/><path d="m4.6 12.4 7.4 3.9 7.4-3.9"/><path d="m4.6 16.4 7.4 3.9 7.4-3.9"/></svg>',
   group:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.9h10a1.3 1.3 0 0 1 1.3 1.3v15.1L12 16.6l-6.3 3.7V5.2A1.3 1.3 0 0 1 7 3.9z"/></svg>',
@@ -200,6 +203,13 @@ function doneDayLabel(iso){
   if(key===dayKey(y))return '昨天，'+weekCN[d.getDay()];
   return `${d.getFullYear()===new Date().getFullYear()?'':d.getFullYear()+'年'}${d.getMonth()+1}月${d.getDate()}日，${weekCN[d.getDay()]}`;
 }
+function recentDayLabel(ms){
+  const d=new Date(ms);if(!Number.isFinite(d.getTime()))return '时间未知';
+  const key=dayKey(d),today=localDay(),y=new Date();y.setDate(y.getDate()-1);
+  if(key===today)return '今天';
+  if(key===dayKey(y))return '昨天';
+  return `${d.getFullYear()===new Date().getFullYear()?'':d.getFullYear()+'年'}${d.getMonth()+1}月${d.getDate()}日，${weekCN[d.getDay()]}`;
+}
 function expiryLabel(iso){
   const at=Date.parse(iso);if(!Number.isFinite(at))return '即将清除';
   const days=Math.ceil((at-Date.now())/86400000);
@@ -271,10 +281,11 @@ async function shareDialog(x){
 }
 function showInfo(x){const dlg=document.createElement('dialog');dlg.className='item-info';dlg.setAttribute('aria-label','条目详情');dlg.innerHTML=`<h3>详情</h3><dl><dt>计划时间</dt><dd>${x.date?esc(dateText(x.date)+' '+(x.time||'09:00')):'未设置'}</dd>${x.done?`<dt>完成时间</dt><dd>${esc(timeLabel(completedAt(x)))}</dd>`:''}<dt>创建时间</dt><dd>${esc(timeLabel(x.createdAt))}</dd><dt>最后编辑时间</dt><dd>${esc(timeLabel(x.updatedAt,x.updated))}</dd></dl><button autofocus>关闭</button>`;document.body.append(dlg);dlg.querySelector('button').onclick=()=>dlg.close();dlg.onclose=()=>dlg.remove();dlg.showModal()}
 const repeatIcon=()=>icon('<path d="M17 2l4 4-4 4" stroke-linecap="round"/><path d="M3 11V9a4 4 0 0 1 4-4h14" stroke-linecap="round"/><path d="M7 22l-4-4 4-4" stroke-linecap="round"/><path d="M21 13v2a4 4 0 0 1-4 4H3" stroke-linecap="round"/>');
-function row(x){const prio=effectivePriority(x);let lead=x.t==='TODO'?`<input aria-label="切换任务完成状态${prio?'，'+prio+'优先级':''}" title="${prio?prio+'优先级':'切换完成状态'}" type="checkbox" data-check="${x.id}" ${x.done?'checked':''} ${prio?`data-prio="${esc(prio)}"`:''}>`:`<span class="noteicon">${typeIcon(false)}</span>`;const hideGroup=!query&&((view==='所有'&&todoLayout==='grouped')||view==='所有笔记'||view==='收件箱'||(isNoteView(view)&&view===x.g)||(isNoteView(view)&&view!=='所有笔记'&&view!=='收件箱'&&noteHasSubgroups(view)));const doneView=view==='已完成'&&!query;const doneMeta=doneView&&x.done?`<span class="row-done" title="完成于 ${esc(completedAt(x)?deletedLabel(completedAt(x)):'时间未知')}">${doneClock(completedAt(x))?doneIcon+esc(doneClock(completedAt(x))):'时间未知'}</span>`:'';const meta=[
+function row(x){const prio=effectivePriority(x);let lead=x.t==='TODO'?`<input aria-label="切换任务完成状态${prio?'，'+prio+'优先级':''}" title="${prio?prio+'优先级':'切换完成状态'}" type="checkbox" data-check="${x.id}" ${x.done?'checked':''} ${prio?`data-prio="${esc(prio)}"`:''}>`:x.t==='日程'?`<span class="noteicon event">${star(true)}</span>`:`<span class="noteicon">${typeIcon(false)}</span>`;const hideGroup=!query&&((view==='所有'&&todoLayout==='grouped')||view==='所有笔记'||view==='收件箱'||(isNoteView(view)&&view===x.g)||(isNoteView(view)&&view!=='所有笔记'&&view!=='收件箱'&&noteHasSubgroups(view)));const doneView=view==='已完成'&&!query;const doneMeta=doneView&&x.done?`<span class="row-done" title="完成于 ${esc(completedAt(x)?deletedLabel(completedAt(x)):'时间未知')}">${doneClock(completedAt(x))?doneIcon+esc(doneClock(completedAt(x))):'时间未知'}</span>`:'';const modMeta=view==='最近'&&!query?`<span class="row-time" title="最后修改 ${esc(docTime(x.updatedAt,x.updated))}">${doneIcon}${esc(doneClock(x.updatedAt||x.createdAt))}</span>`:'';const meta=[
   doneMeta,
-  x.g&&!hideGroup?`<span class="tagpill">${esc(x.g)}</span>`:''
-].filter(Boolean).join('');const due=dueBadge(x);const repeatBadge=x.t==='TODO'&&x.repeat?`<span class="row-repeat" role="img" aria-label="${esc('重复：'+repeatSummary(x.repeat))}" title="${esc(repeatSummary(x.repeat))}">${repeatIcon()}</span>`:'';const dueHTML=due?(x.t==='TODO'?`<button type="button" class="row-due-wrap" data-repeat="${x.id}" aria-label="设置时间和重复" title="${x.repeat?esc(repeatSummary(x.repeat)):'设置时间和重复'}">${due}${repeatBadge}</button>`:`<span class="row-due-wrap">${due}</span>`):'';return `<div class="item ${x.id===sel?'chosen':''} ${x.done?'done':''}">${lead}<button class="entry" data-item="${x.id}"><b>${esc(x.title||'无标题')}</b><span>${esc(brief(x.body))}</span><small>${meta||(!x.g&&!hideGroup?'收件箱':'')}</small></button>${dueHTML}</div>`}
+  x.g&&!hideGroup?`<span class="tagpill">${esc(x.g)}</span>`:'',
+  modMeta
+].filter(Boolean).join('');const due=dueBadge(x);const repeatBadge=x.t==='TODO'&&x.repeat?`<span class="row-repeat" role="img" aria-label="${esc('重复：'+repeatSummary(x.repeat))}" title="${esc(repeatSummary(x.repeat))}">${repeatIcon()}</span>`:'';const dueHTML=due?(x.t==='TODO'?`<button type="button" class="row-due-wrap" data-repeat="${x.id}" aria-label="设置时间和重复" title="${x.repeat?esc(repeatSummary(x.repeat)):'设置时间和重复'}">${due}${repeatBadge}</button>`:`<span class="row-due-wrap">${due}</span>`):'';return `<div class="item ${x.id===sel?'chosen':''} ${x.done?'done':''}">${lead}<button class="entry" data-item="${x.id}"><b>${esc(x.title||'无标题')}</b><span>${esc(brief(x.body))}</span><small>${meta||(!x.g&&!hideGroup&&x.t!=='日程'?'收件箱':'')}</small></button>${dueHTML}</div>`}
 function visibleListItems(){return view==='日历'||view==='回收站'||query?[]:[...document.querySelectorAll('.rows .item')].filter(el=>el.getClientRects().length)}
 function listItemId(el){return Number(el.querySelector('.entry[data-item]')?.dataset.item)||0}
 function paintListCursor(scroll=false){
@@ -305,6 +316,7 @@ function currentListId(){
 }
 function openListEntry(){
   const id=currentListId();if(!id)return false;
+  if(items.find(x=>x.id===id)?.t==='日程'){openEventsDialog(id);return true}
   if(sel===id&&$('.app').dataset.page==='detail')return true;
   sel=id;editing=false;page('detail');render();
   return true;
@@ -354,6 +366,7 @@ function calAnno(key){
   return {info,name:holidayName(info),span,start:Boolean(span&&span.start===key),term:info.term||''};
 }
 const calendarNav=()=>`<button class="nav ${view==='日历'&&!query?'active':''}" data-view="日历"><span class="ic">${icons.calendar}</span><span class="nav-label">日历</span></button>`;
+const recentNav=()=>`<button class="nav ${view==='最近'&&!query?'active':''}" data-view="最近"><span class="ic">${icons.recent}</span><span class="nav-label">最近</span></button>`;
 function calSetMonth(date,day){
   calMonth=new Date(date.getFullYear(),date.getMonth(),1);
   const max=new Date(date.getFullYear(),date.getMonth()+1,0).getDate();
@@ -819,7 +832,7 @@ async function trashDetail(n){
 function render(changedIds){
   if(!changedIds&&shown){writer?.flush();commitTitle()}
   openLinked();
-  if(![...noteTopGroups(),'所有','已完成','所有笔记','收件箱','回收站','日历'].includes(view))view='所有';
+  if(![...noteTopGroups(),'所有','已完成','所有笔记','收件箱','回收站','日历','最近'].includes(view))view='所有';
   if(view==='收件箱'&&!countFor('收件箱'))view='所有笔记';
   if(view!=='日历'&&calendarOpen)closeCalendarDetail(false);
   const calendarView=view==='日历';
@@ -832,9 +845,9 @@ function render(changedIds){
   }else if(calendarView){
     if(!calendarOpen){sel=0;shown=null;editing=false}
     if(calendarOpen&&!chosen())closeCalendarDetail();
-  }else{a=visible();if(!a.some(x=>x.id===sel)){sel=a[0]?.id;editing=false}}
+  }else{a=visible();if(!a.some(x=>x.id===sel)){const fallback=a.find(x=>x.t!=='日程');sel=fallback?fallback.id:0;editing=false}}
   $('nav').innerHTML=
-    '<div class="nav-fixed">'+calendarNav()+'<div class="sub side-head"><span>待办</span>'+sideAdd('todo','待办')+'</div>'+
+    '<div class="nav-fixed">'+calendarNav()+recentNav()+'<div class="sub side-head"><span>待办</span>'+sideAdd('todo','待办')+'</div>'+
     nav('所有',icons.all)+nav('已完成',icons.done)+
     '<div class="sub side-head"><span>笔记</span>'+sideAdd('note','笔记')+'</div></div>'+
     '<div class="note-scroll">'+nav('所有笔记',noteIcons.all)+(countFor('收件箱')?nav('收件箱',noteIcons.none):'')+noteTopGroups().map(v=>nav(v,noteIcons.group)).join('')+'</div>'+
@@ -851,6 +864,7 @@ function render(changedIds){
   else if(trashView)$('.rows').innerHTML=trashRows();
   else if(!a.length&&!(isNoteView(view)&&view!=='所有笔记'&&view!=='收件箱'&&!query&&noteSubGroups(view).length))$('.rows').innerHTML='<div class="blank">没有符合条件的条目</div>';
   else if(view==='所有'&&!query&&todoLayout==='grouped'){const buckets=[['收件箱',''],...groups.todo.map(g=>[g,g])];for(const x of a)if(x.g&&!buckets.some(([,g])=>g===x.g))buckets.push([x.g,x.g]);$('.rows').innerHTML=buckets.map(([label,g])=>{const r=a.filter(x=>(x.g||'')===g);if(!r.length)return'';const key=g||'收件箱';return groupHead(label,r.length,key,`在「${label}」下添加待办`,g||'收件箱')+(fold.has(key)?'':r.map(row).join(''))}).join('')}
+  else if(view==='最近'&&!query){const buckets=new Map();for(const x of a){const at=recentAt(x)||NaN,d=new Date(at),key=Number.isFinite(d.getTime())?'recent:'+dayKey(d):'recent:?';if(!buckets.has(key))buckets.set(key,{label:recentDayLabel(at),rows:[]});buckets.get(key).rows.push(x)}$('.rows').innerHTML=[...buckets].map(([key,b])=>doneDayHead(key,b.label,b.rows.length)+(fold.has(key)?'':b.rows.map(row).join(''))).join('')}
   else if(view==='已完成'&&!query){const buckets=new Map();for(const x of a){const at=completedAt(x),d=new Date(at),key=Number.isFinite(d.getTime())?'done:'+dayKey(d):'done:?';if(!buckets.has(key))buckets.set(key,{label:doneDayLabel(at),rows:[]});buckets.get(key).rows.push(x)}$('.rows').innerHTML=[...buckets].map(([key,b])=>doneDayHead(key,b.label,b.rows.length)+(fold.has(key)?'':b.rows.map(row).join(''))).join('')}
   else if(view==='所有笔记'&&!query)$('.rows').innerHTML=noteAllSections(a);
   else if(isNoteView(view)&&view!=='所有笔记'&&view!=='收件箱'&&!query)$('.rows').innerHTML=noteLevelSections(a,view);
@@ -1111,7 +1125,7 @@ if('history' in d){const x=chosen();if(served)openHistory(x,()=>api.syncPending(
 if('share' in d){shareDialog(shown);return}
 if('source' in d){const id=chosen().id;editMarkdown(chosen(),(original,body)=>{const x=items.find(it=>it.id===id);if(!x||x.body!==original)return false;x.body=body;changed(x);render();return true},canEdit);return}
 if(d.layout){todoLayout=d.layout==='flat'?'flat':'grouped';try{localStorage.setItem('jot.ui.todoLayout',todoLayout)}catch{}render();return}
-if(d.view||d.filter||d.item||d.fold){if(d.view){calendarFromSearch=false;if(calendarOpen)closeCalendarDetail(false);view=d.view;query='';$('#q').value='';editing=false;const scope=scopeOf(view);if(scope&&!$('#newtitle').value)kind=scope;if(view==='回收站'&&trashState==='ready'){trashState='loading';void loadTrash()}page(view==='日历'?'calendar':'list')}if(d.filter){filter=d.filter;editing=false}if(d.item){calendarFromSearch=false;sel=+d.item;listCursor=+d.item;editing=false;page('detail')}if(d.fold){fold.has(d.fold)?fold.delete(d.fold):fold.add(d.fold);saveNoteFold()}render()}});
+if(d.view||d.filter||d.item||d.fold){if(d.view){calendarFromSearch=false;if(calendarOpen)closeCalendarDetail(false);view=d.view;query='';$('#q').value='';editing=false;const scope=scopeOf(view);if(scope&&!$('#newtitle').value)kind=scope;if(view==='回收站'&&trashState==='ready'){trashState='loading';void loadTrash()}page(view==='日历'?'calendar':'list')}if(d.filter){filter=d.filter;editing=false}if(d.item){calendarFromSearch=false;const it=items.find(v=>v.id===+d.item);if(it&&it.t==='日程'){openEventsDialog(it.id);return}sel=+d.item;listCursor=+d.item;editing=false;page('detail')}if(d.fold){fold.has(d.fold)?fold.delete(d.fold):fold.add(d.fold);saveNoteFold()}render()}});
 document.addEventListener('change',e=>{const el=e.target;if(el.matches('.titlefield')){commitTitle();return}if(!el.matches(writeControls)||!canEdit())return;
   const x=el.dataset.check?items.find(it=>it.id===+el.dataset.check):chosen();if(!x)return;
   if(el.dataset.check){
