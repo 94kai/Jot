@@ -1,4 +1,4 @@
-// 在本机构建，产物直接发到 NAS 的运行目录：NAS 上不保留仓库和 node_modules。
+// 在开发机构建，产物直接发到 NAS 的运行目录：NAS 上不保留仓库和 node_modules。
 // 页面是 build.mjs 生成的两个单文件 HTML；服务端用 esbuild 打成一个 service/server.mjs。
 import { build } from 'esbuild';
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -39,7 +39,7 @@ const readme = [
   '数据在 `../JotData`（启动脚本用 `JOT_DATA` 指过去），笔记、图片、Token 都在那里；',
   '备份时拷 JotData，不要拷这里。',
   '',
-  '发布：在本机仓库执行',
+  '这个目录由开发机（10.37.64.126）上的 Jot 仓库发布生成，发布在那边执行：',
   '',
   '```sh',
   'npm run deploy        # 构建 + rsync 到这里 + pm2 restart jot',

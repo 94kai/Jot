@@ -76,7 +76,7 @@ npm start
 
 ### 部署（NAS xuekai-nas）
 
-代码在本机迭代，`npm run deploy` 直接发布到 NAS，NAS 上不留仓库也不装依赖。部署时先构建页面（`dist/` 里两个单文件 HTML），再把服务端用 esbuild 打成一个 `service/server.mjs`（`ws`、`lunar-javascript` 内联进去），产物暂存在 `.deploy/`，用 rsync 同步到 `/home/xuekai/project/jot`，最后 `pm2 restart jot` 并回报一次 `127.0.0.1:4173/app` 的状态码。运行时只有这些文件：
+代码在开发机（10.37.64.126）迭代，`npm run deploy` 直接发布到 NAS，NAS 上不留仓库也不装依赖。部署时先构建页面（`dist/` 里两个单文件 HTML），再把服务端用 esbuild 打成一个 `service/server.mjs`（`ws`、`lunar-javascript` 内联进去），产物暂存在 `.deploy/`，用 rsync 同步到 `/home/xuekai/project/jot`，最后 `pm2 restart jot` 并回报一次 `127.0.0.1:4173/app` 的状态码。运行时只有这些文件：
 
 - `/home/xuekai/project/jot/dist/`：`index.html`、`share.html`
 - `/home/xuekai/project/jot/service/`：打包后的 `server.mjs`、`worker.js`、图标
@@ -87,7 +87,7 @@ npm start
 
 访问 `https://jot.xuekai.top:8888/app`。**必须是 HTTPS**：应用依赖 Web Locks 与 Service Worker，纯 HTTP + 局域网 IP 不是安全上下文，页面会因为缺少 `navigator.locks` 白屏。Lucky 里需要一条反向代理：`jot.xuekai.top` → `http://127.0.0.1:4173`，并开启该域名的 TLS。
 
-公司机器（10.37.64.126）上另外跑 AI 直连网桥 `bridge/server.mjs`（systemd `jot-ai-bridge`，`https://10.37.64.126:3082`），只接收浏览器请求并转发给本机 DSH；NAS 不会主动连公司机器。本机 DSH 通过 `jot` 技能（`https://jot.xuekai.top:8888`）读写 NAS 上的数据。
+公司机器（10.37.64.126）上另外跑 AI 直连网桥 `bridge/server.mjs`（systemd `jot-ai-bridge`，`https://10.37.64.126:3082`），只接收浏览器请求并转发给同机的 DSH；NAS 不会主动连公司机器。开发机上的 DSH 通过 `jot` 技能（`https://jot.xuekai.top:8888`）读写 NAS 上的数据。
 
 ### API
 
