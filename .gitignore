@@ -5,3 +5,7 @@ dist/
 # 运行数据：笔记、图片、分组、认证 Token，绝不入库
 data/
 data
+
+# 发布暂存目录
+.deploy/
+.dsh-im/

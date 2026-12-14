@@ -76,11 +76,14 @@ npm start
 
 ### 部署（NAS xuekai-nas）
 
-代码在 `/home/xuekai/project/Jot`，数据在 `/home/xuekai/project/JotData`（仓库里的 `data` 软链到它）。pm2 托管，启动脚本 `/home/xuekai/.local/bin/jot-start.sh`：监听 `127.0.0.1:4173`，`JOT_HTTPS=1`、`JOT_PUBLIC_URL=https://jot.xuekai.top:8888`。TLS 由同机 Lucky 在 8888 端口终结（复用 `*.xuekai.top` 证书），Jot 自身只跑 HTTP。
+代码在本机迭代，`npm run deploy` 直接发布到 NAS，NAS 上不留仓库也不装依赖。部署时先构建页面（`dist/` 里两个单文件 HTML），再把服务端用 esbuild 打成一个 `service/server.mjs`（`ws`、`lunar-javascript` 内联进去），产物暂存在 `.deploy/`，用 rsync 同步到 `/home/xuekai/project/jot`，最后 `pm2 restart jot` 并回报一次 `127.0.0.1:4173/app` 的状态码。运行时只有这些文件：
 
-```sh
-pm2 restart jot && pm2 logs jot     # 改完源码先 npm run build
-```
+- `/home/xuekai/project/jot/dist/`：`index.html`、`share.html`
+- `/home/xuekai/project/jot/service/`：打包后的 `server.mjs`、`worker.js`、图标
+- `/home/xuekai/project/jot/README.md`：说明这个目录是产物，每次发布重新生成
+- `/home/xuekai/project/JotData`：数据，用 `JOT_DATA` 指过去，和代码分开
+
+`npm run deploy:watch` 会监听 `src/`、`service/`、`shared/`，改动保存后自动重新构建并发布。启动脚本 `/home/xuekai/.local/bin/jot-start.sh` 在 `/home/xuekai/project/jot` 里跑 `node service/server.mjs`：监听 `127.0.0.1:4173`，`JOT_HTTPS=1`、`JOT_PUBLIC_URL=https://jot.xuekai.top:8888`。TLS 由同机 Lucky 在 8888 端口终结（复用 `*.xuekai.top` 证书），Jot 自身只跑 HTTP；出问题看 `pm2 logs jot`。
 
 访问 `https://jot.xuekai.top:8888/app`。**必须是 HTTPS**：应用依赖 Web Locks 与 Service Worker，纯 HTTP + 局域网 IP 不是安全上下文，页面会因为缺少 `navigator.locks` 白屏。Lucky 里需要一条反向代理：`jot.xuekai.top` → `http://127.0.0.1:4173`，并开启该域名的 TLS。
 
