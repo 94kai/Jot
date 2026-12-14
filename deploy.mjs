@@ -39,7 +39,7 @@ const readme = [
   '数据在 `../JotData`（启动脚本用 `JOT_DATA` 指过去），笔记、图片、Token 都在那里；',
   '备份时拷 JotData，不要拷这里。',
   '',
-  '这个目录由开发机（10.37.64.126）上的 Jot 仓库发布生成，发布在那边执行：',
+  '这个目录由开发机上的 Jot 仓库发布生成，发布在那边执行：',
   '',
   '```sh',
   'npm run deploy        # 构建 + rsync 到这里 + pm2 restart jot',

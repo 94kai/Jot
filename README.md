@@ -34,7 +34,7 @@ npm start
 * 设备标识：正式版首次同步前自动为当前站点生成一个 UUID，已有编号沿用。可在侧栏「本机设备」查看编号、设置或清空昵称，无需首次填写；改名不会换号。设备字段 `device` 由平台/运行方式和 UUID 组成，昵称另记为 `deviceName`，只影响今后的请求。它标识浏览器的这份站点数据，不是账号、认证凭证或硬件编号。清除站点数据后将生成新编号；同名也不会合并。
 * 服务端诊断日志：`edits.jsonl` 每行记录一次成功的条目操作（UTC 时间、设备、操作、条目编号和可用时的条目版本）。`sync.jsonl` 则每行记录一次已认证的同步结果，包括设备、请求和返回游标、模式、条目和删除数量；全量注明原因而不列出全部 ID，增量不超过 20 条时附相关 ID，没有变化也留一行。两份日志都不记录标题、正文、Token、IP 或原始 User-Agent；跨重启保留，不参与同步，也不追溯旧操作。同步日志说明服务端返回了什么，**不等于客户端已经写入本机**。可用 `tail -n 20 data/sync.jsonl` 看最近同步，或用 `jq -c 'select(.itemId == 123)' data/edits.jsonl` 查某条笔记的修改。
 * 历史版本：同步照常进行，但每条笔记首次被修改时才保留修改前的快照；之后至少间隔 1 分钟，再次修改时才留下一份。同步版本号仍会递增，不等于历史快照数。详情右上角 `··· → 历史版本` 可对比最新已同步版本、复制旧正文或差异，不提供回退。旧规则留下的密集版本默认折叠，可展开，不删除。
-* 提醒：条目的日期和时间用同一个控件设置，可以按分钟调整。服务端每 30 秒检查一次，到点通过 Server酱 Max 推送一条 `tags` 为 `["Jot"]` 的通知；已完成待办不提醒，要提醒请先取消完成。SendKey 从 `SERVERCHAN_SENDKEY` 或 `~/.scmax-key`（`scx-<uid>-…`）读取，未配置时只在日志提示、不推送。服务重启后只补发两小时内的提醒，更早的静默跳过；已发送记录保存在 `data/reminders.json`，时间按服务端本地时区计算。通知里的「打开 Jot」优先拉起 nas-kit Android App 的 Jot 入口并定位到该条目（需先安装 Android App 0.16.1+ 并在 App 的 Jot 链接列表里保存地址），另附浏览器链接；浏览器链接由 `JOT_PUBLIC_URL` 指定，默认 `https://10.37.64.126:4173`，格式为 `/app?item=<条目 ID>`。
+* 提醒：条目的日期和时间用同一个控件设置，可以按分钟调整。服务端每 30 秒检查一次，到点通过 Server酱 Max 推送一条 `tags` 为 `["Jot"]` 的通知；已完成待办不提醒，要提醒请先取消完成。SendKey 从 `SERVERCHAN_SENDKEY` 或 `~/.scmax-key`（`scx-<uid>-…`）读取，未配置时只在日志提示、不推送。服务重启后只补发两小时内的提醒，更早的静默跳过；已发送记录保存在 `data/reminders.json`，时间按服务端本地时区计算。通知里的「打开 Jot」优先拉起 nas-kit Android App 的 Jot 入口并定位到该条目（需先安装 Android App 0.16.1+ 并在 App 的 Jot 链接列表里保存地址），另附浏览器链接；浏览器链接由 `JOT_PUBLIC_URL` 指定，未配置时用代码里的内置默认地址，格式为 `/app?item=<条目 ID>`。
 * 源码编辑：`··· → 显示 Markdown` 打开当前正文源码，可复制、粘贴和修改；点「保存修改」后回到编辑器，并使用原有同步机制。
 * 撤回：`⌘Z` / `Ctrl+Z` 撤回，`⇧⌘Z` / `Ctrl+Y` 重做。历史按条目缓存在本机 IndexedDB，切到别的笔记再回来、或刷新页面后仍能继续撤回；停止输入约 500ms 合并成一步，移动光标后另起一步。每个条目最多留 40 步、约 60 万字符，30 天未用自动清理。缓存只存在本机，不参与同步；如果这条笔记在别处被改过，回来时缓存会自动作废，避免撤销覆盖别处的改动。
 * 键盘：浏览时按 `?` 打开快捷键帮助；`g a/d/c/r` 前往所有/已完成/日历/回收站；`g n` 后在侧栏按 `a s d f g h j k l…` 直达从上到下的「所有笔记 /（有内容时的）收件箱 / 一级分组」，按 `0` 也回所有笔记，`/` 聚焦搜索，`o` 新建，`Esc` 逐层退出；列表里 `j/k` 移动、`g g` / `G` 到首尾、`Enter` 打开（搜索结果不显示列表光标）；正文获得焦点时整个右侧详情面板会变色。按 `g` 时提示会直接标在左侧菜单上；`?` 帮助面板按使用次数排序，并提供“生疏练习”按提示练最不熟的 3 个键。快捷键次数按本机记录。
@@ -63,7 +63,7 @@ npm start
 
   ```json
   {
-    "dshUrl": "https://10.37.64.126:3080",
+    "dshUrl": "https://<开发机地址>:3080",
     "dshToken": "DSH 启动 URL 里的 token",
     "dshCa": "/path/to/mkcert-rootCA.pem",
     "dshInsecure": false,
@@ -76,7 +76,7 @@ npm start
 
 ### 部署（NAS xuekai-nas）
 
-代码在开发机（10.37.64.126）迭代，`npm run deploy` 直接发布到 NAS，NAS 上不留仓库也不装依赖。部署时先构建页面（`dist/` 里两个单文件 HTML），再把服务端用 esbuild 打成一个 `service/server.mjs`（`ws`、`lunar-javascript` 内联进去），产物暂存在 `.deploy/`，用 rsync 同步到 `/home/xuekai/project/jot`，最后 `pm2 restart jot` 并回报一次 `127.0.0.1:4173/app` 的状态码。运行时只有这些文件：
+代码在开发机迭代，`npm run deploy` 直接发布到 NAS，NAS 上不留仓库也不装依赖。部署时先构建页面（`dist/` 里两个单文件 HTML），再把服务端用 esbuild 打成一个 `service/server.mjs`（`ws`、`lunar-javascript` 内联进去），产物暂存在 `.deploy/`，用 rsync 同步到 `/home/xuekai/project/jot`，最后 `pm2 restart jot` 并回报一次 `127.0.0.1:4173/app` 的状态码。运行时只有这些文件：
 
 - `/home/xuekai/project/jot/dist/`：`index.html`、`share.html`
 - `/home/xuekai/project/jot/service/`：打包后的 `server.mjs`、`worker.js`、图标
@@ -87,7 +87,7 @@ npm start
 
 访问 `https://jot.xuekai.top:8888/app`。**必须是 HTTPS**：应用依赖 Web Locks 与 Service Worker，纯 HTTP + 局域网 IP 不是安全上下文，页面会因为缺少 `navigator.locks` 白屏。Lucky 里需要一条反向代理：`jot.xuekai.top` → `http://127.0.0.1:4173`，并开启该域名的 TLS。
 
-公司机器（10.37.64.126）上另外跑 AI 直连网桥 `bridge/server.mjs`（systemd `jot-ai-bridge`，`https://10.37.64.126:3082`），只接收浏览器请求并转发给同机的 DSH；NAS 不会主动连公司机器。开发机上的 DSH 通过 `jot` 技能（`https://jot.xuekai.top:8888`）读写 NAS 上的数据。
+开发机上另外跑 AI 直连网桥 `bridge/server.mjs`（systemd `jot-ai-bridge`，开发机的 3082 端口，TLS），只接收浏览器请求并转发给同机的 DSH；NAS 不会主动连开发机。开发机上的 DSH 通过 `jot` 技能（`https://jot.xuekai.top:8888`）读写 NAS 上的数据。
 
 ### API
 
