@@ -17,7 +17,10 @@ function readConfig(root){
   const file=path.join(root,'ai.json');
   try{
     const stat=fs.statSync(file);
-    if(stat.mtimeMs!==configCache.mtime)configCache={mtime:stat.mtimeMs,value:JSON.parse(fs.readFileSync(file,'utf8'))};
+    if(stat.mtimeMs!==configCache.mtime){
+      const value=JSON.parse(fs.readFileSync(file,'utf8'));
+      configCache={mtime:stat.mtimeMs,value:value&&typeof value==='object'?{...value,root}:value};
+    }
     return configCache.value;
   }catch{return null}
 }
@@ -55,13 +58,40 @@ async function cookieFor(cfg){
   if(!cfg.dshToken)throw Object.assign(Error('data/ai.json 缺少 dshToken 或 dshCookie'),{status:503});
   const key=cfg.dshUrl+'|'+cfg.dshToken,hit=cookieCache.get(key);
   if(hit&&hit.expires>Date.now())return hit.value;
+  // DSH 的登录 Cookie 由 profile 里的持久密钥签名，重启 DSH 不会失效；把它落盘复用，
+  // 这样 Jot 重启后不必再用 token 换一次（token 只在 Cookie 缺失或被拒时才需要）。
+  const saved=readSavedCookie(cfg);
+  if(saved){cookieCache.set(key,{value:saved,expires:Date.now()+20*864e5});return saved}
   const url=new URL('/',cfg.dshUrl);url.searchParams.set('token',cfg.dshToken);
   const response=await dshRequest(cfg,url,{headers:{Accept:'text/html'}});
   const line=[].concat(response.headers['set-cookie']||[]).find(value=>/^dsh-auth-/.test(value));
   if(!line)throw Object.assign(Error('DSH token 未换到登录 Cookie'),{status:502});
   const value=line.split(';')[0];
   cookieCache.set(key,{value,expires:Date.now()+20*864e5});
+  saveCookie(cfg,value);
   return value;
+}
+const rejectedCookie=error=>/401|unauthorized/i.test(String(error?.message||''));
+const cookieFile=cfg=>cfg.root?path.join(cfg.root,'ai-cookie.json'):'';
+function readSavedCookie(cfg){
+  const file=cookieFile(cfg);if(!file)return '';
+  try{
+    const data=JSON.parse(fs.readFileSync(file,'utf8'));
+    return data&&data.url===cfg.dshUrl&&typeof data.cookie==='string'&&data.expires>Date.now()?data.cookie:'';
+  }catch{return ''}
+}
+function saveCookie(cfg,cookie){
+  const file=cookieFile(cfg);if(!file)return;
+  try{
+    const tmp=file+'.'+randomUUID()+'.tmp';
+    fs.writeFileSync(tmp,JSON.stringify({url:cfg.dshUrl,cookie,expires:Date.now()+29*864e5}),{mode:0o600});
+    fs.renameSync(tmp,file);
+  }catch{}
+}
+function forgetCookie(cfg){
+  cookieCache.delete(cfg.dshUrl+'|'+cfg.dshToken);
+  const file=cookieFile(cfg);if(!file)return;
+  try{fs.unlinkSync(file)}catch{}
 }
 async function rpcArgs(cfg,method,args,retry=true){
   const cookie=await cookieFor(cfg);
@@ -69,7 +99,7 @@ async function rpcArgs(cfg,method,args,retry=true){
   const payload=JSON.stringify({type:'client-request',rpcId:randomUUID(),method,payload:{args}});
   const response=await dshRequest(cfg,url,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json',Origin:originOf(cfg),Cookie:cookie},payload});
   if(response.status===401){
-    if(retry&&cfg.dshToken){cookieCache.delete(cfg.dshUrl+'|'+cfg.dshToken);return rpcArgs(cfg,method,args,false)}
+    if(retry&&cfg.dshToken){forgetCookie(cfg);return rpcArgs(cfg,method,args,false)}
     throw Object.assign(Error('DSH 登录已失效，请更新 data/ai.json 里的凭据'),{status:401});
   }
   let data;
@@ -130,7 +160,7 @@ function follow(cfg,sessionId,sink){
       }
     });
     socket.on('close',()=>{if(!stopped){stopped=true;sink.end()}});
-    socket.on('error',error=>{if(!stopped){stopped=true;sink.error(error)}});
+    socket.on('error',error=>{if(!stopped){stopped=true;if(rejectedCookie(error))forgetCookie(cfg);sink.error(error)}});
     if(stopped){try{socket.close()}catch{};return}
     timer=setInterval(()=>{try{socket?.ping()}catch{}},30000);
   };
@@ -259,7 +289,7 @@ async function openInteractionStream(cfg){
       else if(frame.type==='error')finish(Object.assign(Error(frame.error?.message||'AI 互动连接中断'),{dshCode:frame.error?.code}));
     });
     socket.on('close',()=>finish());
-    socket.on('error',error=>finish(error));
+    socket.on('error',error=>{if(rejectedCookie(error))forgetCookie(cfg);finish(error)});
     interactionBridge.ping=setInterval(()=>{try{socket?.ping()}catch{}},30000);
     interactionBridge.ping.unref?.();
   }catch(error){

@@ -131,4 +131,4 @@ return (root, data) => {
 - 编辑器里输入 `/view` 或 `/视图` 会插入一个默认的体重示例视图；AI 创建时用 `add-note`、`add-todo` 或 `edit` 写入完整 `view` 块。
 - 建议把数据协议写在 `view` 代码块前的正文里，方便以后追加。
 
-默认连接本机部署的 Jot。其它实例使用明确授权的 `JOT_URL`（HTTPS）及 `JOT_TOKEN_FILE`，私有证书另设 `JOT_CA_FILE`。查看参数用 `--help` 或 `<命令> --help`。
+默认连接 NAS 上的 Jot（`https://jot.xuekai.top:8888`），Token 读 `~/project/JotData/token`。其它实例使用明确授权的 `JOT_URL`（HTTPS）及 `JOT_TOKEN_FILE`，私有证书另设 `JOT_CA_FILE`。查看参数用 `--help` 或 `<命令> --help`。

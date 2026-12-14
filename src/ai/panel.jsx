@@ -266,6 +266,36 @@ function InteractionDock({items,busy,error,onSubmit}){
   </div>;
 }
 
+// DSH 直连：AI 面板不再经过 NAS，直接访问公司这台机器上的网桥。
+// 网桥地址和访问口令只存在当前浏览器，Jot 数据仍然走 NAS。
+const LINK_KEY='jot.ai.bridge';
+function loadLink(){
+  try{
+    const value=JSON.parse(localStorage.getItem(LINK_KEY)||'null');
+    if(!value||typeof value.url!=='string'||!value.url.trim())return null;
+    return {url:value.url.trim().replace(/\/+$/,''),token:String(value.token||'')};
+  }catch{return null}
+}
+function linkUrl(path,params,link=loadLink()){
+  if(!link)return path;
+  const url=new URL(link.url+path);
+  for(const [key,value] of Object.entries(params||{}))if(value!==undefined&&value!==null)url.searchParams.set(key,value);
+  if(link.token)url.searchParams.set('bridgeToken',link.token);
+  return url.toString();
+}
+function linkHeaders(link=loadLink()){
+  return link?.token?{'X-Jot-Bridge-Token':link.token}:{};
+}
+function aiGet(path,params){
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),5000);
+  return fetch(linkUrl(path,params),{headers:linkHeaders(),signal:controller.signal}).finally(()=>clearTimeout(timer));
+}
+function aiPost(path,body){
+  return fetch(linkUrl(path),{method:'POST',headers:{'Content-Type':'application/json',...linkHeaders()},body:JSON.stringify(body)});
+}
+const linkError=error=>error instanceof TypeError?'连不上 DSH：确认已开 VPN，直连地址和口令正确':'';
+
 export function AiApp({bridge,onReady}){
   const [open,setOpen]=useState(false);
   const [scope,setScope]=useState(null);
@@ -280,6 +310,11 @@ export function AiApp({bridge,onReady}){
   const [interactions,setInteractions]=useState([]);
   const [interactionError,setInteractionError]=useState({id:'',message:''});
   const [answering,setAnswering]=useState('');
+  const [unreachable,setUnreachable]=useState(false);
+  const [link,setLink]=useState(loadLink);
+  const [linkPanel,setLinkPanel]=useState(false);
+  const [linkUrlText,setLinkUrlText]=useState('');
+  const [linkTokenText,setLinkTokenText]=useState('');
   const [width,setWidth]=useState(()=>{
     const saved=Number(localStorage.getItem('jot.ai.width'));
     return Number.isFinite(saved)&&saved>=360?Math.min(900,saved):480;
@@ -295,6 +330,8 @@ export function AiApp({bridge,onReady}){
   const atBottom=useRef(true);
   const openGen=useRef(0);
   const interactionStream=useRef(null);
+  const openRef=useRef(false);
+  useEffect(()=>{openRef.current=open},[open]);
 
   const bump=useCallback(()=>setVersion(value=>value+1),[]);
   const bumpSoon=useCallback(()=>{
@@ -302,15 +339,16 @@ export function AiApp({bridge,onReady}){
     frameTimer.current=setTimeout(()=>{frameTimer.current=0;bump()},55);
   },[bump]);
   const stopStream=useCallback(()=>{
-    if(stream.current){stream.current.close();stream.current=null}
+    const source=stream.current;stream.current=null;
+    if(source)source.close();
     clearTimeout(frameTimer.current);frameTimer.current=0;
     setConnected(false);
   },[]);
   const startStream=useCallback(id=>{
     stopStream();
-    const source=new EventSource('/api/ai/stream?sessionId='+encodeURIComponent(id));
+    const source=new EventSource(linkUrl('/api/ai/stream',{sessionId:id}));
     stream.current=source;
-    source.addEventListener('ready',()=>{setConnected(true);setError('')});
+    source.addEventListener('ready',()=>{setConnected(true);setUnreachable(false);setError('')});
     source.addEventListener('snapshot',event=>{
       try{reset(model.current,JSON.parse(event.data));bump()}catch{}
     });
@@ -334,7 +372,12 @@ export function AiApp({bridge,onReady}){
       if(stream.current===source)stream.current=null;
     });
     source.onopen=()=>setConnected(true);
-    source.onerror=()=>setConnected(false);
+    source.onerror=()=>{
+      setConnected(false);
+      if(stream.current!==source||!openRef.current)return;
+      setUnreachable(true);
+      setError('连不上 DSH：确认已开公司 VPN，再点重试');
+    };
   },[bump,bumpSoon,stopStream]);
 
   const stopInteractions=useCallback(()=>{
@@ -344,7 +387,7 @@ export function AiApp({bridge,onReady}){
     stopInteractions();
     setInteractions([]);setInteractionError({id:'',message:''});
     if(!id)return;
-    const source=new EventSource('/api/ai/interactions/stream?sessionId='+encodeURIComponent(id));
+    const source=new EventSource(linkUrl('/api/ai/interactions/stream',{sessionId:id}));
     interactionStream.current=source;
     source.onmessage=event=>{
       let data;try{data=JSON.parse(event.data)}catch{return}
@@ -370,7 +413,7 @@ export function AiApp({bridge,onReady}){
   },[stopInteractions]);
   const registerSession=useCallback(async id=>{
     if(!id)return;
-    const response=await fetch('/api/ai/interactions/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:id})});
+    const response=await aiPost('/api/ai/interactions/register',{sessionId:id});
     const data=await response.json().catch(()=>({}));
     if(!response.ok)throw Error(data.message||'AI 互动通道未就绪');
   },[]);
@@ -395,12 +438,19 @@ export function AiApp({bridge,onReady}){
     model.current=createModel();bump();
     const currentDraft=loadDraft(keyOf(next));
     draftRef.current=currentDraft;setDraft(currentDraft);
-    const [status,thread]=await Promise.all([
-      fetch('/api/ai/status').then(response=>response.json()).catch(()=>null),
+    const linked=loadLink();
+    const [statusResponse,thread]=await Promise.all([
+      aiGet('/api/ai/status').catch(()=>null),
       loadThread(keyOf(next)),
     ]);
+    const status=statusResponse?.ok?await statusResponse.json().catch(()=>null):null;
     if(generation!==openGen.current)return;
-    if(status&&!status.configured)setError(status.message||'未配置 DSH：请在 data/ai.json 填写连接信息');
+    setUnreachable(!status);
+    if(statusResponse?.status===401)setError('直连口令不对：重新点右上角「连接」');
+    else if(!linked&&!status?.configured)setError('还没连接 DSH：点右上角「连接」填写公司机器的直连地址');
+    else if(!status&&!linked)setError('连不上 DSH：检查网络后再试');
+    else if(!status)setError('连不上 DSH：确认已开公司 VPN，再点「重新连接」');
+    else if(status&&!status.configured)setError(status.message||'DSH 直连网桥未配置');
     else if(status&&status.authenticated===false)setError(status.message||'DSH 登录失效');
     const configCwd=status?.cwd||'';
     const configWorkspace=status?.workspaceId||'';
@@ -415,6 +465,21 @@ export function AiApp({bridge,onReady}){
     }
     atBottom.current=true;
   },[bump,registerSession,startStream,stopInteractions,stopStream]);
+
+  const applyLink=useCallback(next=>{
+    try{
+      if(next)localStorage.setItem(LINK_KEY,JSON.stringify(next));
+      else localStorage.removeItem(LINK_KEY);
+    }catch{}
+    setLink(next);
+    setLinkPanel(false);
+    if(scopeRef.current)void openFor(scopeRef.current);
+  },[openFor]);
+  const saveLink=useCallback(()=>{
+    const url=linkUrlText.trim().replace(/\/+$/,'');
+    if(!/^https:\/\//i.test(url)){setError('直连地址要以 https:// 开头');return}
+    applyLink({url,token:linkTokenText.trim()});
+  },[applyLink,linkUrlText,linkTokenText]);
 
   useEffect(()=>{onReady?.(openFor)},[onReady,openFor]);
 
@@ -457,7 +522,7 @@ export function AiApp({bridge,onReady}){
 
   const ensureSession=useCallback(async current=>{
     if(sessionRef.current)return sessionRef.current;
-    const response=await fetch('/api/ai/sessions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:labelOf(current)})});
+    const response=await aiPost('/api/ai/sessions',{title:labelOf(current)});
     const data=await response.json();
     if(!response.ok)throw Error(data.message||'创建会话失败');
     const thread={sessionId:data.sessionId,title:labelOf(current),cwd:data.cwd||'',workspaceId:data.workspaceId||'',updatedAt:Date.now()};
@@ -473,7 +538,7 @@ export function AiApp({bridge,onReady}){
     if(!id||stopping)return;
     setStopping(true);
     try{
-      const response=await fetch('/api/ai/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:id})});
+      const response=await aiPost('/api/ai/cancel',{sessionId:id});
       const data=await response.json().catch(()=>({}));
       if(!response.ok)throw Error(data.message||'停止失败');
     }catch(cancelError){
@@ -498,15 +563,17 @@ export function AiApp({bridge,onReady}){
       model.current.messages.push({id:'pending:'+Date.now(),role:'user',text,pending:true});
       bump();
       draftRef.current='';setDraft('');saveDraft(keyOf(current),'');
-      const response=await fetch('/api/ai/prompt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:id,text,itemId:current.kind==='item'?current.id:undefined,itemTitle:current.kind==='item'?current.title:undefined,itemType:current.kind==='item'?current.type:undefined})});
+      const response=await aiPost('/api/ai/prompt',{sessionId:id,text,itemId:current.kind==='item'?current.id:undefined,itemTitle:current.kind==='item'?current.title:undefined,itemType:current.kind==='item'?current.type:undefined});
       const data=await response.json();
       if(!response.ok)throw Error(data.message||'发送失败');
+      setUnreachable(false);
     }catch(sendError){
       model.current.messages=model.current.messages.filter(message=>!message.pending);
       draftRef.current=text;setDraft(text);
       if(scopeRef.current)saveDraft(keyOf(scopeRef.current),text);
       bump();
-      setError(sendError.message||'发送失败');
+      if(sendError instanceof TypeError){setUnreachable(true);setError(linkError(sendError))}
+      else setError(sendError.message||'发送失败');
     }finally{setSending(false)}
   },[bump,ensureSession,registerSession,sending]);
 
@@ -514,7 +581,7 @@ export function AiApp({bridge,onReady}){
     if(answering)return;
     setAnswering(eventId);setInteractionError({id:'',message:''});
     try{
-      const response=await fetch('/api/ai/interactions/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({eventId,...value})});
+      const response=await aiPost('/api/ai/interactions/answer',{eventId,...value});
       const data=await response.json().catch(()=>({}));
       if(response.status===409){setInteractions(list=>list.filter(item=>item.eventId!==eventId));return}
       if(!response.ok)throw Error(data.message||'提交失败');
@@ -545,7 +612,7 @@ export function AiApp({bridge,onReady}){
   if(!open)return null;
   const data=model.current;
   const running=Boolean(data.running);
-  const status=error?'异常':sending?'发送中':running?'运行中':connected?'已连接':sessionId?'连接中…':'本地草稿';
+  const status=unreachable?'连不上':error?'异常':sending?'发送中':running?'运行中':connected?'已连接':sessionId?'连接中…':'本地草稿';
   const empty=data.messages.length===0;
   return <div className="ai-panel" role="dialog" aria-label="AI 对话" style={{'--ai-w':width+'px'}}>
     <div className="ai-resize" onPointerDown={startResize} aria-hidden="true"/>
@@ -558,11 +625,32 @@ export function AiApp({bridge,onReady}){
         </div>
       </div>
       <div className="ai-head-actions">
+        <button type="button" className={link?(unreachable?'ai-linked bad':'ai-linked'):''} title={link?link.url:'设置 DSH 直连'} onClick={()=>{
+          const saved=loadLink();
+          setLinkUrlText(saved?.url||'');
+          setLinkTokenText(saved?.token||'');
+          setLinkPanel(value=>!value);
+        }}>直连</button>
         {sessionId?<button type="button" onClick={newThread}>新会话</button>:null}
         <button type="button" className="ai-close" onClick={close} aria-label="关闭">✕</button>
       </div>
     </header>
-    {error?<div className="ai-banner">{error}{sessionId?<button type="button" onClick={()=>startStream(sessionId)}>重试</button>:null}</div>:null}
+    {linkPanel?<div className="ai-link">
+      <div className="ai-link-head">
+        <b>DSH 直连</b>
+        <span>只在公司网络 / VPN 下可用，Jot 数据仍走 NAS</span>
+      </div>
+      <label className="ai-link-row"><span>地址</span><input value={linkUrlText} onChange={event=>setLinkUrlText(event.target.value)} placeholder="https://10.37.64.126:3082" spellCheck={false} autoCapitalize="off"/></label>
+      <label className="ai-link-row"><span>口令</span><input type="password" value={linkTokenText} onChange={event=>setLinkTokenText(event.target.value)} placeholder="网桥访问口令"/></label>
+      <div className="ai-link-actions">
+        <button type="button" onClick={saveLink} disabled={!linkUrlText.trim()}>保存并重连</button>
+        <button type="button" onClick={()=>applyLink(null)}>清除</button>
+      </div>
+    </div>:null}
+    {error?<div className="ai-banner">{error}
+      {sessionId?<button type="button" onClick={()=>startStream(sessionId)}>重试</button>
+        :unreachable&&scopeRef.current?<button type="button" onClick={()=>void openFor(scopeRef.current)}>重新连接</button>:null}
+    </div>:null}
     {notice?<div className="ai-note">{notice}</div>:null}
     <div className="ai-list" ref={listRef} onScroll={()=>{
       const list=listRef.current;

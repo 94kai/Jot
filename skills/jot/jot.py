@@ -272,15 +272,15 @@ def main():
     p.add_argument('--rev', type=int)
     args = cli.parse_args()
     # Never redirect, and never pass a bearer token on the command line.
-    default_url = 'https://10.37.64.126:4173'
+    default_url = 'https://jot.xuekai.top:8888'
     url = urlsplit(os.environ.get('JOT_URL', default_url))
     if url.scheme!='https' or not url.hostname or url.username or url.password or url.path not in ('','/') or url.query or url.fragment:
         raise ValueError('JOT_URL 必须是 HTTPS 站点根地址')
-    local = (url.hostname,url.port)==('10.37.64.126',4173)
-    if not local and not os.environ.get('JOT_TOKEN_FILE'):
+    known = (url.hostname,url.port) in {('jot.xuekai.top',8888),('10.37.64.126',4173)}
+    if not known and not os.environ.get('JOT_TOKEN_FILE'):
         raise ValueError('切换站点须明确指定 JOT_TOKEN_FILE')
-    token = Path(os.environ.get('JOT_TOKEN_FILE', Path.home() / 'project/Jot/data/token')).read_text().strip()
-    ca = os.environ.get('JOT_CA_FILE') or (str(Path.home() / 'tls/10.37.64.126.pem') if local else None)
+    token = Path(os.environ.get('JOT_TOKEN_FILE', Path.home() / 'project/JotData/token')).read_text().strip()
+    ca = os.environ.get('JOT_CA_FILE') or (str(Path.home() / 'tls/10.37.64.126.pem') if url.hostname=='10.37.64.126' else None)
     ctx = ssl.create_default_context(cafile=ca)
     ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
     conn = http.client.HTTPSConnection(url.hostname, url.port, context=ctx, timeout=15)

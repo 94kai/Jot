@@ -48,6 +48,15 @@ const noteSubGroups=top=>groups.note.filter(g=>g.startsWith(top+notePathSep));
 const noteSubName=g=>g.slice(g.indexOf(notePathSep)+notePathSep.length);
 const noteParentOf=g=>String(g||'').split(notePathSep)[0];
 const noteHasSubgroups=top=>noteSubGroups(top).length>0||items.some(x=>x.t==='笔记'&&x.g&&x.g.startsWith(top+notePathSep));
+// 侧栏一级分类展开的二级分类；也收进只在条目里出现、还没登记进分组目录的路径。
+const noteSubPaths=top=>{
+  const list=[...noteSubGroups(top)];
+  for(const x of items)if(x.t==='笔记'&&x.g&&x.g.startsWith(top+notePathSep)&&!list.includes(x.g))list.push(x.g);
+  return list;
+};
+let noteNavOpen=new Set();
+try{const saved=JSON.parse(localStorage.getItem('jot.ui.noteNavOpen.v1')||'[]');if(Array.isArray(saved))for(const g of saved)if(typeof g==='string')noteNavOpen.add(g)}catch{}
+const saveNoteNavOpen=()=>{try{localStorage.setItem('jot.ui.noteNavOpen.v1',JSON.stringify([...noteNavOpen]))}catch{}};
 function noteGroupOptions(value){
   const tops=noteTopGroups(),known=new Set(['']);
   let html=`<option value="" ${value?'':'selected'}>收件箱</option>`;
@@ -60,7 +69,7 @@ function noteGroupOptions(value){
   if(value&&!known.has(value))html+=`<option value="${esc(value)}" selected>${esc(value)}</option>`;
   return html;
 }
-const isNoteView=v=>v==='所有笔记'||v==='收件箱'||noteTopGroups().includes(v);
+const isNoteView=v=>v==='所有笔记'||v==='收件箱'||groups.note.includes(v);
 const scopeOf=v=>isNoteView(v)?'笔记':isTodoView(v)?'TODO':'';
 let trash=[],trashSel=0,trashState='idle',trashLoading=false,trashBusy=false;
 const linkedParam=Number(new URLSearchParams(location.search).get('item'));
@@ -135,6 +144,22 @@ const noteIcons={
 };
 const countFor=v=>items.filter(x=>match(x,v)&&(v==='已完成'||!isTodoView(v)||completedShown()||x.t!=='TODO'||!x.done)).length;
 function nav(v,ic){return `<button class="nav ${view===v&&!query?'active':''}" data-view="${esc(v)}">${ic?`<span class="ic">${ic}</span>`:''}<span class="nav-label">${esc(v)}</span><span class="num">${countFor(v)}</span></button>`}
+// 笔记侧栏：一级分类可展开出二级分类，点二级分类直接进入该子分类。
+const navChevron='<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>';
+function noteSideNav(){
+  const off=`<button type="button" class="nav-expand is-off" disabled tabindex="-1" aria-hidden="true">${navChevron}</button>`;
+  let html=`<div class="nav-row">${nav('所有笔记',noteIcons.all)}${off}</div>`;
+  if(countFor('收件箱'))html+=`<div class="nav-row">${nav('收件箱',noteIcons.none)}${off}</div>`;
+  for(const top of noteTopGroups()){
+    const subs=noteSubPaths(top),open=subs.length>0&&noteNavOpen.has(top);
+    const toggle=subs.length
+      ?`<button type="button" class="nav-expand" data-nav-expand="${esc(top)}" aria-expanded="${open}" aria-label="${open?'收起':'展开'}「${esc(top)}」的二级分类" title="${open?'收起':'展开'}二级分类">${navChevron}</button>`
+      :off;
+    html+=`<div class="nav-row">${nav(top,noteIcons.group)}${toggle}</div>`;
+    if(open)html+=`<div class="nav-children">${subs.map(path=>`<button class="nav ${view===path&&!query?'active':''}" data-view="${esc(path)}"><span class="nav-label">${esc(noteSubName(path))}</span><span class="num">${countFor(path)}</span></button>`).join('')}</div>`;
+  }
+  return html;
+}
 const sideAdd=(type,label)=>`<button type="button" class="side-add" data-groups data-group-type="${type}" aria-label="管理${label}分组" title="管理${label}分组"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button>`;
 const icon=(shape,fill='none')=>`<svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="${fill}">${shape}</svg>`;
 const flag=p=>`<span class="flag" data-level="${p}">${icon('<path d="M5 21V3m0 1h14l-3 5 3 5H5z"/>',p?'currentColor':'none')}</span>`;
@@ -553,6 +578,7 @@ function renderCalendar(){
   host.innerHTML=`<div class="cal-main"><header class="cal-head"><div class="cal-head-main"><button type="button" class="nav-toggle" data-navtoggle aria-controls="navigation-pane" aria-expanded="true" aria-label="展开侧边栏" title="展开侧边栏">${navToggleIcon}</button><div class="cal-head-text"><h1 class="cal-title">${y}年${m}月</h1><p class="cal-meta">${meta}</p></div></div><div class="cal-head-tools"><button type="button" class="cal-events-btn" data-cal-events aria-label="日程列表" title="日程列表">日程</button><div class="cal-nav"><button type="button" data-cal-shift="-1" aria-label="上个月" title="上个月">‹</button><button type="button" data-cal-today>今天</button><button type="button" data-cal-shift="1" aria-label="下个月" title="下个月">›</button></div></div></header><div class="cal-sheet"><div class="cal-weekdays" aria-hidden="true">${calWeekdays.map(d=>`<span>${d}</span>`).join('')}</div><div class="cal-grid" role="grid" aria-label="${y}年${m}月">${grid}</div></div></div><aside class="cal-day" aria-label="${esc(dayLabel)}的安排"><div class="cal-day-head"><h2>${dayLabel}</h2><p class="cal-day-meta"><span>${weekCN[selDate.getDay()]}</span>${isToday?'<span class="cal-today-tag">今天</span>':''}${dayLunar?`<span class="cal-lunar">${esc(dayLunar.full)}</span>`:''}<span class="cal-day-count">${dayItems.length} 项</span></p></div>${annLine}<form class="cal-add" data-cal-form><button type="button" class="cal-kind" data-cal-kind aria-label="${calendarKind==='TODO'?'当前为待办，点击切换为笔记':'当前为笔记，点击切换为待办'}" title="${calendarKind==='TODO'?'当前为待办，点击切换为笔记':'当前为笔记，点击切换为待办'}">${typeIcon(calendarKind==='TODO')}</button><input data-cal-input data-placeholder="${esc(placeholder)}" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}" value="${esc(calendarDraft)}" autocomplete="off" ${editable?'':'disabled'}><button type="submit" class="cal-send" data-cal-send aria-label="添加条目" title="添加条目" ${editable?'':'disabled'}>↑</button></form><div class="cal-day-list">${dayItems.length?dayItems.map(row).join(''):`<div class="cal-empty"><strong>这天还没有安排</strong><span>在上面添加待办或笔记，日期会设为 ${esc(dayLabel)}；日程从右上角「日程」添加。</span></div>`}</div></aside>`;
   if(!editable)for(const el of host.querySelectorAll('[data-cal-kind]'))el.disabled=true;
   updateNavToggle();
+  savePlace();
 }
 
 // 日程：生日、纪念日和重复安排统一成一种记录，不进入待办/笔记列表。
@@ -773,7 +799,7 @@ function updateComposer(){
   b.title=b.ariaLabel=todo?'当前为待办，点击切换为笔记':'当前为笔记，点击切换为待办';
   const locked=!canEdit()&&!input.value.length;
   input.readOnly=locked;b.disabled=locked;$('.compose .send').disabled=locked;
-  const noteGroup=!todo&&!query&&noteTopGroups().includes(view)?view:'';input.placeholder=locked?'同步后可添加…':todo?'添加待办…':noteGroup?`在「${noteGroup}」下直接新建笔记…`:'添加笔记…';$('.compose .send').hidden=!input.value.trim();
+  const noteGroup=!todo&&!query&&groups.note.includes(view)?view:'';const noteGroupName=noteGroup.includes(notePathSep)?noteSubName(noteGroup):noteGroup;input.placeholder=locked?'同步后可添加…':todo?'添加待办…':noteGroup?`在「${noteGroupName}」下直接新建笔记…`:'添加笔记…';$('.compose .send').hidden=!input.value.trim();
 }
 $('#newtitle').addEventListener('input',updateComposer);
 function trashNav(){return `<button class="nav ${view==='回收站'&&!query?'active':''}" data-view="回收站"><span class="ic">${icons.trash}</span><span class="nav-label">回收站</span><span class="num" data-trash-count>${trashState==='ready'?trash.length:''}</span></button>`}
@@ -829,10 +855,45 @@ async function trashDetail(n){
   const host=$('#trash-writer');
   try{const w=await mountEditor(host,t.body,pic,()=>{},toast,{readOnly:true});if(n!==epoch){w.destroy();return}writer=w}catch(err){console.error(err);if(n===epoch)host.textContent='正文未能显示：'+err.message}
 }
+// 打开 Jot 时回到上次的位置：左侧选中的视图 + 中栏选中的条目；日历还记住月份和日期。
+// 只留在当前浏览器；带 ?item= 的链接优先。
+const PLACE_KEY='jot.ui.place.v1';
+let placeRestored=false,placeSaved='',placeScroll=false;
+function restorePlace(){
+  if(placeRestored)return;
+  placeRestored=true;
+  if(linkedParam>0)return;
+  let p=null;try{p=JSON.parse(localStorage.getItem(PLACE_KEY)||'null')}catch{}
+  if(!p||typeof p!=='object')return;
+  if(typeof p.view==='string'&&p.view)view=p.view;
+  if(view.includes(notePathSep)){
+    const top=noteParentOf(view);
+    if(!noteNavOpen.has(top)){noteNavOpen.add(top);saveNoteNavOpen()}
+  }
+  if(view==='日历'){
+    const m=/^(\d{4})-(\d{2})$/.exec(String(p.month||''));
+    if(m)calMonth=new Date(Number(m[1]),Number(m[2])-1,1);
+    const d=calParse(p.day);if(d)calSelected=calOf(d);
+    page('calendar');
+  }
+  const id=Number(p.sel);
+  if(Number.isSafeInteger(id)&&id>0){sel=id;listCursor=id;placeScroll=true}
+}
+function savePlace(){
+  if(!placeRestored)return;
+  if(!items.length&&view!=='日历')return;
+  const place={view,sel:view==='日历'?0:Number(sel)||0};
+  if(view==='日历'){place.month=`${calMonth.getFullYear()}-${cal2(calMonth.getMonth()+1)}`;place.day=calSelected}
+  const data=JSON.stringify(place);
+  if(data===placeSaved)return;
+  placeSaved=data;
+  try{localStorage.setItem(PLACE_KEY,data)}catch{}
+}
 function render(changedIds){
   if(!changedIds&&shown){writer?.flush();commitTitle()}
   openLinked();
-  if(![...noteTopGroups(),'所有','已完成','所有笔记','收件箱','回收站','日历','最近'].includes(view))view='所有';
+  restorePlace();
+  if(![...groups.note,'所有','已完成','所有笔记','收件箱','回收站','日历','最近'].includes(view))view='所有';
   if(view==='收件箱'&&!countFor('收件箱'))view='所有笔记';
   if(view!=='日历'&&calendarOpen)closeCalendarDetail(false);
   const calendarView=view==='日历';
@@ -846,12 +907,15 @@ function render(changedIds){
     if(!calendarOpen){sel=0;shown=null;editing=false}
     if(calendarOpen&&!chosen())closeCalendarDetail();
   }else{a=visible();if(!a.some(x=>x.id===sel)){const fallback=a.find(x=>x.t!=='日程');sel=fallback?fallback.id:0;editing=false}}
+  // 重建侧栏时保留笔记列表的滚动位置，展开靠下的分类不会跳回顶部。
+  const noteScrollTop=$('.note-scroll')?.scrollTop||0;
   $('nav').innerHTML=
     '<div class="nav-fixed">'+calendarNav()+recentNav()+'<div class="sub side-head"><span>待办</span>'+sideAdd('todo','待办')+'</div>'+
     nav('所有',icons.all)+nav('已完成',icons.done)+
     '<div class="sub side-head"><span>笔记</span>'+sideAdd('note','笔记')+'</div></div>'+
-    '<div class="note-scroll">'+nav('所有笔记',noteIcons.all)+(countFor('收件箱')?nav('收件箱',noteIcons.none):'')+noteTopGroups().map(v=>nav(v,noteIcons.group)).join('')+'</div>'+
+    '<div class="note-scroll">'+noteSideNav()+'</div>'+
     (served?'<div class="nav-divider"></div>'+trashNav():'');
+  const noteScroll=$('.note-scroll');if(noteScroll)noteScroll.scrollTop=noteScrollTop;
   $('#heading').textContent=calendarView?'日历':trashView?'回收站':query?'搜索结果':view;
   $('.segments').innerHTML=calendarView?'':trashView?'<span class="trash-caption">保留 30 天，到期自动彻底删除</span>':query?['全部','TODO','笔记'].map(v=>`<button aria-pressed="${filter===v}" data-filter="${v}" class="${filter===v?'sel':''}">${v==='TODO'?'待办':v}</button>`).join(''):'';
   const layoutToggle=$('#layout-toggle');
@@ -882,6 +946,8 @@ function render(changedIds){
   updateNavToggle();
   applyAccess();
   paintListCursor();
+  if(placeScroll){placeScroll=false;requestAnimationFrame(()=>document.querySelector('.rows .item.chosen')?.scrollIntoView({block:'center'}))}
+  savePlace();
 }
 
 function openLinked(){
@@ -1125,6 +1191,7 @@ if('history' in d){const x=chosen();if(served)openHistory(x,()=>api.syncPending(
 if('share' in d){shareDialog(shown);return}
 if('source' in d){const id=chosen().id;editMarkdown(chosen(),(original,body)=>{const x=items.find(it=>it.id===id);if(!x||x.body!==original)return false;x.body=body;changed(x);render();return true},canEdit);return}
 if(d.layout){todoLayout=d.layout==='flat'?'flat':'grouped';try{localStorage.setItem('jot.ui.todoLayout',todoLayout)}catch{}render();return}
+if('navExpand' in d){const g=d.navExpand;noteNavOpen.has(g)?noteNavOpen.delete(g):noteNavOpen.add(g);saveNoteNavOpen();render();document.querySelector(`[data-nav-expand="${CSS.escape(g)}"]`)?.focus({preventScroll:true});return}
 if(d.view||d.filter||d.item||d.fold){if(d.view){calendarFromSearch=false;if(calendarOpen)closeCalendarDetail(false);view=d.view;query='';$('#q').value='';editing=false;const scope=scopeOf(view);if(scope&&!$('#newtitle').value)kind=scope;if(view==='回收站'&&trashState==='ready'){trashState='loading';void loadTrash()}page(view==='日历'?'calendar':'list')}if(d.filter){filter=d.filter;editing=false}if(d.item){calendarFromSearch=false;const it=items.find(v=>v.id===+d.item);if(it&&it.t==='日程'){openEventsDialog(it.id);return}sel=+d.item;listCursor=+d.item;editing=false;page('detail')}if(d.fold){fold.has(d.fold)?fold.delete(d.fold):fold.add(d.fold);saveNoteFold()}render()}});
 document.addEventListener('change',e=>{const el=e.target;if(el.matches('.titlefield')){commitTitle();return}if(!el.matches(writeControls)||!canEdit())return;
   const x=el.dataset.check?items.find(it=>it.id===+el.dataset.check):chosen();if(!x)return;
@@ -1430,7 +1497,7 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('pointerdown',()=>{if(gPending)clearGPrefix();if(noteGroupPending)clearNoteGroupPrefix();if(practiceActive)endPractice()},true);
 function quickAdd(title,body=''){
   const scope=scopeOf(view);
-  const x=add({t:kind,title,g:!query&&kind==='笔记'&&noteTopGroups().includes(view)?view:'',body});
+  const x=add({t:kind,title,g:!query&&kind==='笔记'&&groups.note.includes(view)?view:'',body});
   persist(x);sel=x.id;editing=false;fold.delete(x.t==='TODO'?(x.g||'收件箱'):'note:'+(x.g||'收件箱'));saveNoteFold();
   if(scope)kind=scope;render();page('list');toast(visible().includes(x)?'已添加':'已添加，当前筛选未展示');
   return x;

@@ -22,6 +22,23 @@ body.ai-resizing{cursor:ew-resize;user-select:none;touch-action:none}
 .ai-head-actions button{font-size:12px;color:var(--mut);padding:5px 9px;border-radius:7px}
 .ai-head-actions button:hover{background:var(--wash);color:var(--ink)}
 .ai-head-actions .ai-close{font-size:14px;padding:5px 8px}
+.ai-head-actions .ai-linked{color:var(--green)}
+.ai-head-actions .ai-linked::before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--green);margin-right:5px;vertical-align:1px}
+.ai-head-actions .ai-linked.bad{color:var(--red)}
+.ai-head-actions .ai-linked.bad::before{background:var(--red)}
+.ai-link{margin:10px 14px 0;padding:11px 12px;border:1px solid var(--line);border-radius:11px;background:var(--wash);display:flex;flex-direction:column;gap:9px}
+.ai-link-head{display:flex;flex-direction:column;gap:2px}
+.ai-link-head b{font-size:12px;font-weight:600;color:var(--ink)}
+.ai-link-head span{font-size:11px;color:var(--faint)}
+.ai-link-row{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mut)}
+.ai-link-row>span{width:28px;flex:none}
+.ai-link-row input{flex:1;min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:6px 8px;font:12px/1.4 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:var(--ink);outline:none}
+.ai-link-row input:focus{border-color:var(--green)}
+.ai-link-actions{display:flex;gap:8px}
+.ai-link-actions button{font-size:12px;padding:6px 10px;border-radius:7px;border:1px solid var(--line);background:var(--card);color:var(--mut)}
+.ai-link-actions button:hover{border-color:var(--green);color:var(--ink)}
+.ai-link-actions button:first-child{background:var(--deep);color:light-dark(#fff,#10201b);border-color:transparent;font-weight:600}
+.ai-link-actions button:disabled{opacity:.45;cursor:not-allowed}
 .ai-banner{margin:10px 14px 0;padding:8px 10px;border:1px solid color-mix(in srgb,var(--red) 35%,var(--line));background:color-mix(in srgb,var(--red) 8%,transparent);border-radius:9px;font-size:12px;color:var(--red);display:flex;align-items:center;gap:8px}
 .ai-banner button{margin-left:auto;font-size:12px;color:var(--red);text-decoration:underline;flex:none}
 .ai-note{margin:10px 14px 0;padding:7px 10px;border:1px dashed var(--line);border-radius:9px;font-size:12px;color:var(--mut);background:var(--wash)}
