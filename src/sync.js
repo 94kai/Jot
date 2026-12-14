@@ -8,13 +8,23 @@ export const newID=()=>crypto.getRandomValues(new Uint32Array(1))[0]*1048576+Mat
 const sameJSON=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
 const sameContent=(a,b)=>['t','title','body','g','p','date','time','done','doneAt','next','no','createdAt','updatedAt'].every(k=>a[k]===b[k])&&['repeat','calendar','lunar','remind','allDay'].every(k=>sameJSON(a[k],b[k]));
 async function check(r){if(!r.ok){const data=await r.json().catch(()=>({}));throw Object.assign(Error(data.message||`服务端返回 ${r.status}`),{status:r.status})}return r.json()}
+// How long ago the last successful pull or upload finished, in the footer's own words.
+function ago(ms){
+  const m=Math.floor(ms/60000);
+  if(m<1)return '刚才';
+  if(m<60)return `${m} 分钟前`;
+  const h=Math.floor(m/60);
+  if(h<24)return `${h} 小时前`;
+  return `${Math.floor(h/24)} 天前`;
+}
+const clock=ts=>new Date(ts).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 
 export async function connect(items,render,groups,settleInput=()=>{}){
   const badge=document.querySelector('.sidefoot'),status=document.createElement('button');
   status.className='sync-state';status.type='button';status.setAttribute('aria-live','polite');badge.replaceChildren();
   const byId=new Map(),dirty=new Set(),assets=new Set(),due=new Map(),deleting=new Set();
   const readyHooks=[],accessHooks=[];
-  let revs={},cursor=null,ready=false,access=false,localFault=false,offlineReady=false;
+  let revs={},cursor=null,ready=false,access=false,localFault=false,offlineReady=false,lastSyncAt=0;
   let localTail=Promise.resolve(),netTail=Promise.resolve(),pullTask=null,uploadQueued=false,authDialog=null;
   let uploadTimer,away=false,accessGeneration=0,pullGeneration=-1;
   function say(label,state='notice',detail=''){
@@ -23,13 +33,13 @@ export async function connect(items,render,groups,settleInput=()=>{}){
     const host=needsAttention?document.body:badge;if(status.parentNode!==host)host.append(status);
     if(status.textContent!==label)status.textContent=label;
     status.dataset.state=state;status.disabled=!ready||localFault;
-    status.title=[detail,offlineReady?'离线已就绪':'',ready?'点击同步':''].filter(Boolean).join(' · ');
+    status.title=[detail,lastSyncAt?`上次同步 ${clock(lastSyncAt)}`:'',offlineReady?'离线已就绪':'',ready?'点击同步':''].filter(Boolean).join(' · ');
   }
   function setAccess(value){if(access===value)return;access=value;for(const hook of accessHooks)hook()}
   function summary(){
     if(!navigator.onLine){say(dirty.size?`离线 · ${dirty.size} 条待上传`:'离线 · 只读','offline');return}
     if(!access){say('等待同步 · 只读','notice');return}
-    if(dirty.size)say(`待上传 · ${dirty.size} 条`,'pending');else say('已同步','ok');
+    if(dirty.size)say(`待上传 · ${dirty.size} 条`,'pending');else say(lastSyncAt?`${ago(Date.now()-lastSyncAt)}同步`:'已同步','ok');
   }
   function failure(e){
     if(e.status===401||e.message.includes('认证')){setAccess(false);say('需要重新连接','auth','点击输入 Token，本机修改会保留')}
@@ -84,7 +94,7 @@ export async function connect(items,render,groups,settleInput=()=>{}){
       const {current}=await r.json();await settleInput(new Set([id]));
       // A lost ACK can leave exactly the submitted content on the server. Keep newer local edits on that base.
       if(current&&sameContent(current,copy)){
-        x.rev=revs[id]=current.rev;if(sameContent(copy,x)){dirty.delete(id);due.delete(id)}await store({put:[row(x)]});summary();return;
+        x.rev=revs[id]=current.rev;lastSyncAt=Date.now();if(sameContent(copy,x)){dirty.delete(id);due.delete(id)}await store({put:[row(x)]});summary();return;
       }
       const kept=!current||!sameContent(current,x)?fork(x):null;
       if(current)install(current);else forget(id);
@@ -94,6 +104,7 @@ export async function connect(items,render,groups,settleInput=()=>{}){
       if(kept)say('发现冲突 · 已保留副本','conflict');else summary();return;
     }
     const {rev}=await check(r);x.rev=revs[id]=rev;
+    lastSyncAt=Date.now();
     if(sameContent(x,copy)){dirty.delete(id);due.delete(id)}
     await store({put:[row(x)]});summary();
     // Only a successful pull advances the library cursor, never an individual PUT.
@@ -125,7 +136,7 @@ export async function connect(items,render,groups,settleInput=()=>{}){
     const write=cursor!==page.cursor||put.length||remove.length||page.groups!==undefined
       ?store({cursor:page.cursor,put,remove,...(page.groups!==undefined?{groups:page.groups}:{})}):localTail;
     if(changed.size)updateList();if(changed.size||newGroups)render(changed);
-    await write;cursor=page.cursor;
+    await write;cursor=page.cursor;lastSyncAt=Date.now();
     if(generation!==accessGeneration||!navigator.onLine||localFault)return;
     setAccess(true);summary();for(const id of dirty)if(!due.has(id))due.set(id,0);armUpload();
   }
@@ -151,6 +162,8 @@ export async function connect(items,render,groups,settleInput=()=>{}){
     await requestPull();
   }
   status.onclick=()=>void manual().catch(failure);
+  // The footer says "刚才" right after a sync, so let it age while the page stays open.
+  setInterval(()=>{if(access&&navigator.onLine&&!dirty.size&&status.dataset.state==='ok')summary()},30000);
 
   function syncPending(id){return serial(async()=>{if(access&&dirty.has(id))await upload(id,true)})}
   async function removeItem(id){
