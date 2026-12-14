@@ -9,3 +9,6 @@ data
 # 发布暂存目录
 .deploy/
 .dsh-im/
+
+# 本机专用说明，不入库
+/AGENTS.local.md
