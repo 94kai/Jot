@@ -36,7 +36,7 @@ const readme = [
   '- `service/server.mjs`：服务端连同依赖（ws、lunar-javascript）打成的单文件；',
   '- `service/` 里其余文件：Service Worker 和图标。',
   '',
-  '数据在 `../JotData`（启动脚本用 `JOT_DATA` 指过去），笔记、图片、Token 都在那里；',
+  '数据在 NAS 的 `/vol1/1000/internal/JotData`（启动脚本用 `JOT_DATA` 指过去），笔记、图片、Token 都在那里；',
   '备份时拷 JotData，不要拷这里。',
   '',
   '这个目录由开发机上的 Jot 仓库发布生成，发布在那边执行：',

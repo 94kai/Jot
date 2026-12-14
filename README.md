@@ -81,7 +81,7 @@ npm start
 - `/home/xuekai/project/jot/dist/`：`index.html`、`share.html`
 - `/home/xuekai/project/jot/service/`：打包后的 `server.mjs`、`worker.js`、图标
 - `/home/xuekai/project/jot/README.md`：说明这个目录是产物，每次发布重新生成
-- `/home/xuekai/project/JotData`：数据，用 `JOT_DATA` 指过去，和代码分开
+- `/vol1/1000/internal/JotData`：数据（NAS 上），用 `JOT_DATA` 指过去，和代码分开
 
 `npm run deploy:watch` 会监听 `src/`、`service/`、`shared/`，改动保存后自动重新构建并发布。启动脚本 `/home/xuekai/.local/bin/jot-start.sh` 在 `/home/xuekai/project/jot` 里跑 `node service/server.mjs`：监听 `127.0.0.1:4173`，`JOT_HTTPS=1`、`JOT_PUBLIC_URL=https://jot.xuekai.top:8888`。TLS 由同机 Lucky 在 8888 端口终结（复用 `*.xuekai.top` 证书），Jot 自身只跑 HTTP；出问题看 `pm2 logs jot`。
 
