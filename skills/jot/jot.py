@@ -279,7 +279,7 @@ def main():
     known = (url.hostname,url.port) in {('jot.xuekai.top',8888),('10.37.64.126',4173)}
     if not known and not os.environ.get('JOT_TOKEN_FILE'):
         raise ValueError('切换站点须明确指定 JOT_TOKEN_FILE')
-    token = Path(os.environ.get('JOT_TOKEN_FILE', Path.home() / 'project/JotData/token')).read_text().strip()
+    token = Path(os.environ.get('JOT_TOKEN_FILE', Path.home() / '.config/jot/token')).read_text().strip()
     ca = os.environ.get('JOT_CA_FILE') or (str(Path.home() / 'tls/10.37.64.126.pem') if url.hostname=='10.37.64.126' else None)
     ctx = ssl.create_default_context(cafile=ca)
     ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
