@@ -107,8 +107,8 @@ def sniff_image(data):
 
 
 def schedule_base(item_id):
-    return dict(id=item_id, rev=0, t='日程', title='', g='', p='', body='', date='', time='',
-                allDay=True, calendar='solar', lunar=None, repeat=None, remind=[],
+    return dict(id=item_id, rev=0, t='日程', title='', g='', p='', body='', date='', time='08:00',
+                calendar='solar', lunar=None, repeat=None, remind=[0], remindTimes={},
                 done=False, doneAt='', next=False, no=0)
 
 
@@ -164,14 +164,13 @@ def apply_schedule(x, args, creating):
 
     if not x.get('date'):
         raise ValueError('日程需要日期')
-    if args.time is not None and args.all_day:
-        raise ValueError('--time 与 --all-day 不能同时使用')
+    if x.get('allDay'):
+        x['time'] = '08:00'
+    x.pop('allDay', None)
     if args.time is not None:
-        x['time'] = args.time; x['allDay'] = False
-    elif args.all_day is True:
-        x['allDay'] = True; x['time'] = '09:00'
+        x['time'] = args.time
     if not x.get('time'):
-        x['time'] = '09:00'
+        x['time'] = '08:00'
 
     repeat = x.get('repeat')
     if args.clear_repeat:
@@ -201,12 +200,20 @@ def apply_schedule(x, args, creating):
         raise ValueError('农历日程只支持按年重复')
     x['repeat'] = repeat
 
-    if args.clear_remind:
-        x['remind'] = []
-    elif args.remind is not None:
+    if args.remind is not None:
         x['remind'] = args.remind
-    else:
-        x.setdefault('remind', [])
+    leads = [0] + [n for n in (x.get('remind') or []) if n in (1,3,7)]
+    x['remind'] = sorted(set(leads))
+    times = args.remind_times if args.remind_times is not None else (x.get('remindTimes') or {})
+    clean_times = {}
+    if isinstance(times, dict):
+        for lead in x['remind']:
+            if lead <= 0:
+                continue
+            value = times.get(str(lead))
+            if isinstance(value, str) and value and value != x['time']:
+                clean_times[str(lead)] = value
+    x['remindTimes'] = clean_times
     if not str(x.get('title','')).strip():
         raise ValueError('标题不能为空')
 
@@ -255,8 +262,7 @@ def main():
             p.add_argument('--title')
         p.add_argument('--body', help='备注，- 表示从标准输入读取')
         p.add_argument('--date', type=date_value, help='公历日期；农历日程可省略并由农历换算')
-        p.add_argument('--time', type=time_value, help='具体时间；省略则为全天')
-        p.add_argument('--all-day', action='store_true', default=None, help='改为全天日程')
+        p.add_argument('--time', type=time_value, help='具体时间；省略默认 08:00')
         p.add_argument('--calendar', choices=['solar','lunar'])
         p.add_argument('--lunar-month', type=int)
         p.add_argument('--lunar-day', type=int)
@@ -265,8 +271,8 @@ def main():
         p.add_argument('--interval', type=int)
         p.add_argument('--until', type=date_value)
         p.add_argument('--clear-repeat', action='store_true')
-        p.add_argument('--remind', type=remind_value, help='提前天数，逗号分隔，如 0,1,3,7；0 表示当天')
-        p.add_argument('--clear-remind', action='store_true')
+        p.add_argument('--remind', type=remind_value, help='额外提前天数，只支持 1,3,7；当天始终提醒')
+        p.add_argument('--remind-times', type=remind_times_value, help='提前提醒的独立时间，如 1=09:00,7=20:00；不填则与日程时间一致，空字符串清空')
     p = cmds.add_parser('history', help='列出历史版本；--rev 读取某一版的完整记录')
     p.add_argument('id', type=int)
     p.add_argument('--rev', type=int)
@@ -299,7 +305,7 @@ def main():
         out['repeat'] = x.get('repeat')
         if x.get('t') == '日程':
             out.pop('next', None)
-            for key in ('calendar','lunar','remind','allDay'):
+            for key in ('calendar','lunar','remind','remindTimes'):
                 if key in x: out[key] = x.get(key)
         return out
 
@@ -325,7 +331,7 @@ def main():
         if not 1 <= args.limit <= 100 or args.offset < 0:
             cli.error('limit 取 1–100，offset 不可为负')
         events = [x for x in api('items') if x.get('t') == '日程']
-        compact = [{k:x.get(k) for k in ('id','t','title','date','time','calendar','lunar','repeat','remind','allDay')} for x in events]
+        compact = [{k:x.get(k) for k in ('id','t','title','date','time','calendar','lunar','repeat')} for x in events]
         nexts = schedule_next(compact)
         rows = []
         for x in events:
@@ -430,14 +436,39 @@ def time_value(s):
 
 def remind_value(s):
     if s == '':
-        return []
+        return [0]
     try:
         values = [int(part.strip()) for part in s.split(',') if part.strip() != '']
     except ValueError:
-        raise argparse.ArgumentTypeError('提醒天数用逗号分隔的整数，如 0,1,3,7')
-    if any(value < 0 or value > 30 for value in values):
-        raise argparse.ArgumentTypeError('提醒天数取 0–30')
-    return sorted(set(values))
+        raise argparse.ArgumentTypeError('提醒天数用逗号分隔的整数，如 1,3,7')
+    if any(value not in (0,1,3,7) for value in values):
+        raise argparse.ArgumentTypeError('提醒天数只支持 0、1、3、7；当天始终提醒')
+    return sorted(set([0] + values))
+
+
+def remind_times_value(s):
+    if s.strip() == '':
+        return {}
+    out = {}
+    for part in s.split(','):
+        part = part.strip()
+        if not part:
+            continue
+        if '=' not in part:
+            raise argparse.ArgumentTypeError('提醒时间格式为 提前天数=HH:MM，如 1=09:00,7=20:00')
+        lead_text, time_text = part.split('=', 1)
+        try:
+            lead = int(lead_text.strip())
+        except ValueError:
+            raise argparse.ArgumentTypeError('提醒时间格式为 提前天数=HH:MM，如 1=09:00,7=20:00')
+        if lead not in (1,3,7):
+            raise argparse.ArgumentTypeError('只能为提前 1、3、7 天设置提醒时间')
+        try:
+            value = dt.datetime.strptime(time_text.strip(),'%H:%M').strftime('%H:%M')
+        except ValueError:
+            raise argparse.ArgumentTypeError('时间格式为 HH:MM（24 小时制）')
+        out[str(lead)] = value
+    return out
 
 
 if __name__=='__main__':

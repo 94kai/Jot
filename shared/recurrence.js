@@ -28,10 +28,36 @@ export function repeatSummary(repeat){
   const base=(repeat.interval||1)===1?`每${label}`:`每 ${repeat.interval} ${label}`;
   return repeat.until?`${base}，到 ${repeat.until}`:base;
 }
-export function reminderSummary(leads){
+export function reminderSummary(leads,times){
   if(!Array.isArray(leads)||!leads.length)return '不提醒';
-  return [...new Set(leads)].sort((a,b)=>a-b).map(n=>n===0?'当天':`提前 ${n} 天`).join('、');
+  const custom=times&&typeof times==='object'?times:{};
+  return [...new Set(leads)].sort((a,b)=>a-b).map(n=>n===0?'当天':`提前 ${n} 天${custom[n]?` ${custom[n]}`:''}`).join('、');
 }
+// 日程不再区分“全天”：始终有一个具体时间，默认上午 8 点。
+export const EVENT_DEFAULT_TIME='08:00';
+const TIME_RE=/^([01]\d|2[0-3]):[0-5]\d$/;
+export const eventTime=event=>{
+  if(event?.allDay)return EVENT_DEFAULT_TIME;
+  return TIME_RE.test(event?.time||'')?event.time:EVENT_DEFAULT_TIME;
+};
+// 日程一定会提醒：当天必提醒，额外支持提前 1、3、7 天。
+export const eventReminders=event=>{
+  const extra=Array.isArray(event?.remind)?event.remind.map(Number).filter(n=>[1,3,7].includes(n)):[];
+  return [0,...new Set(extra)].sort((a,b)=>a-b);
+};
+// 提前提醒可以各自设置时间；没单独设置的提醒沿用日程自己的时间。
+export const eventRemindTimes=event=>{
+  const source=event?.remindTimes&&typeof event.remindTimes==='object'&&!Array.isArray(event.remindTimes)?event.remindTimes:{};
+  const out={};
+  for(const lead of eventReminders(event))if(lead>0&&TIME_RE.test(source[lead]||''))out[lead]=source[lead];
+  return out;
+};
+export const eventReminderTime=(event,lead)=>{
+  if(!lead)return eventTime(event);
+  const times=event?.remindTimes;
+  const value=times&&typeof times==='object'&&!Array.isArray(times)?times[lead]:'';
+  return TIME_RE.test(value||'')?value:eventTime(event);
+};
 export function lunarLabel(value){
   if(!value||!value.month||!value.day)return '';
   return `农历${value.leap?'闰':''}${MONTH_CN[value.month-1]||'?'}月${DAY_CN[value.day-1]||'?'}`;

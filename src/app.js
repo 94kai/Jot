@@ -9,7 +9,7 @@ import {openHistory} from './history.js';
 import {pruneUndo} from './undo.js';
 import {mountAi,openAi} from './ai/index.jsx';
 import {dayInfo,holidaySpan,holidayName,lunarDate} from './calendar-info.js';
-import {eventOccurrences,nextEventOccurrence,advanceRepeatDate,nextRepeatDate,lunarToSolar,lunarLabel,repeatSummary,reminderSummary,solarLunar,parseDate} from '../shared/recurrence.js';
+import {eventOccurrences,nextEventOccurrence,advanceRepeatDate,nextRepeatDate,lunarToSolar,lunarLabel,repeatSummary,reminderSummary,solarLunar,parseDate,eventTime,eventReminders,eventRemindTimes,eventReminderTime,EVENT_DEFAULT_TIME} from '../shared/recurrence.js';
 
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function brief(body){const lines=(body||'').split('\n').map(s=>s.trim()).filter(Boolean);for(const line of lines){const text=line.replace(/!\[[^\]]*\]\([^)]*\)/g,'').trim();if(text)return text}return lines.length?'图片':'暂无正文'}
@@ -77,7 +77,7 @@ let linkedPending=Number.isSafeInteger(linkedParam)&&linkedParam>0?linkedParam:0
 const nextCount=()=>items.filter(x=>x.next&&!x.done).length;
 const effectivePriority=x=>x.t==='TODO'?(x.next&&!x.done?'接下来':x.p||''):'';
 const match=(x,v)=>{
-  if(v==='最近')return true;
+  if(v==='最近')return x.t!=='日程'||recentEventsShown();
   if(v==='所有')return x.t==='TODO';
   if(v==='已完成')return x.t==='TODO'&&x.done;
   if(v==='所有笔记')return x.t==='笔记';
@@ -89,6 +89,10 @@ const completedToggle=$('#show-completed');
 try{completedToggle.dataset.on=localStorage.getItem('jot.ui.showCompleted')!=='false'?'1':'0'}catch{}
 const completedShown=()=>completedToggle.dataset.on==='1';
 completedToggle.onclick=()=>{completedToggle.dataset.on=completedShown()?'0':'1';try{localStorage.setItem('jot.ui.showCompleted',String(completedShown()))}catch{}render()};
+const recentEventsToggle=$('#show-recent-events');
+try{recentEventsToggle.dataset.on=localStorage.getItem('jot.ui.showRecentEvents')!=='false'?'1':'0'}catch{}
+const recentEventsShown=()=>recentEventsToggle.dataset.on==='1';
+recentEventsToggle.onclick=()=>{recentEventsToggle.dataset.on=recentEventsShown()?'0':'1';try{localStorage.setItem('jot.ui.showRecentEvents',String(recentEventsShown()))}catch{}render()};
 const byType=(x,v=view)=>{
   if(query)return (x.t==='TODO'||x.t==='笔记')&&(filter==='全部'||x.t===filter)&&(x.t!=='TODO'||completedShown());
   return x.t!=='TODO'||!isTodoView(v)||v==='已完成'||completedShown()||!x.done;
@@ -383,7 +387,7 @@ const navToggleIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 const cal2=n=>String(n).padStart(2,'0');
 const calOf=d=>`${d.getFullYear()}-${cal2(d.getMonth()+1)}-${cal2(d.getDate())}`;
 const calParse=value=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value||''));if(!m)return null;const y=+m[1],mo=+m[2],day=+m[3],d=new Date(y,mo-1,day);return d.getFullYear()===y&&d.getMonth()===mo-1&&d.getDate()===day?d:null};
-const calTime=x=>x.time||'09:00';
+const calTime=x=>x.t==='日程'?eventTime(x):(x.time||'09:00');
 const calMD=key=>{const p=key.split('-');return `${+p[1]}/${+p[2]}`};
 function calAnno(key){
   const info=dayInfo(key);if(!info)return null;
@@ -566,7 +570,7 @@ function renderCalendar(){
   const row=x=>{
     if(x.t==='日程'){
       const bits=[x.lunar?lunarLabel(x.lunar):'',x.repeat?repeatSummary(x.repeat):''].filter(Boolean).join(' · ');
-      return `<div class="cal-row is-event"><span class="cal-row-time">${x.allDay?'全天':esc(calTime(x))}</span><span class="cal-row-event" aria-hidden="true">✦</span><button type="button" class="cal-row-entry" data-event-open="${x.id}"><b>${esc(x.title||'无标题')}</b>${bits?`<small>${esc(bits)}</small>`:''}</button></div>`;
+      return `<div class="cal-row is-event"><span class="cal-row-time">${esc(calTime(x))}</span><span class="cal-row-event" aria-hidden="true">✦</span><button type="button" class="cal-row-entry" data-event-open="${x.id}"><b>${esc(x.title||'无标题')}</b>${bits?`<small>${esc(bits)}</small>`:''}</button></div>`;
     }
     const prio=effectivePriority(x);
     const box=x.t==='TODO'
@@ -582,34 +586,35 @@ function renderCalendar(){
 }
 
 // 日程：生日、纪念日和重复安排统一成一种记录，不进入待办/笔记列表。
-let eventsDialog=null,eventDraft=null,eventEditingId=0;
+let eventsDialog=null,eventDraft=null,eventEditingId=0,eventsHidePast=false;
+try{eventsHidePast=localStorage.getItem('jot.ui.eventsHidePast')==='true'}catch{}
 const evMD=key=>{const p=String(key||'').split('-');return p.length===3?`${+p[1]}月${+p[2]}日`:'—'};
-const evTime=x=>x.allDay?'全天':(x.time||'09:00');
 const evNext=x=>nextEventOccurrence(x,localDay());
 function evRule(x){
   return [
     x.calendar==='lunar'&&x.lunar?lunarLabel(x.lunar):'公历',
     x.repeat?repeatSummary(x.repeat):'不重复',
-    x.remind&&x.remind.length?reminderSummary(x.remind):'不提醒'
+    reminderSummary(eventReminders(x),eventRemindTimes(x))
   ].join(' · ');
 }
 function eventDraftFrom(x){
-  return {id:x.id,t:'日程',title:x.title,body:x.body,date:x.date,time:x.time||'09:00',allDay:Boolean(x.allDay),calendar:x.calendar==='lunar'?'lunar':'solar',lunar:x.lunar?{...x.lunar}:null,repeat:x.repeat?{...x.repeat}:null,remind:[...(x.remind||[])]};
+  return {id:x.id,t:'日程',title:x.title,body:x.body,date:x.date,time:eventTime(x),calendar:x.calendar==='lunar'?'lunar':'solar',lunar:x.lunar?{...x.lunar}:null,repeat:x.repeat?{...x.repeat}:null,remind:eventReminders(x),remindTimes:eventRemindTimes(x)};
 }
 function newEventDraft(){
-  return {id:0,t:'日程',title:'',body:'',date:calParse(calSelected)?calSelected:localDay(),time:'09:00',allDay:true,calendar:'solar',lunar:null,repeat:null,remind:[]};
+  return {id:0,t:'日程',title:'',body:'',date:calParse(calSelected)?calSelected:localDay(),time:EVENT_DEFAULT_TIME,calendar:'solar',lunar:null,repeat:null,remind:[0],remindTimes:{}};
 }
 function ensureEventsDialog(){
   if(eventsDialog)return eventsDialog;
   const dlg=document.createElement('dialog');
   dlg.className='events-dialog';
-  dlg.innerHTML='<div class="ev-head"><div class="ev-head-main"><p class="ev-eyebrow">日程</p><h2 data-ev-title>日程</h2><p class="ev-sub" data-ev-sub></p></div><button type="button" class="ev-close" data-ev-close aria-label="关闭日程">×</button></div><div class="ev-body" data-ev-body></div>';
+  dlg.innerHTML='<div class="ev-head"><div class="ev-head-main"><p class="ev-eyebrow">日程</p><h2 data-ev-title>日程</h2><p class="ev-sub" data-ev-sub></p></div><button type="button" class="ev-close" data-ev-close aria-label="关闭日程">×</button></div><div class="ev-toolbar" data-ev-toolbar hidden></div><div class="ev-body" data-ev-body></div>';
   document.body.append(dlg);
   dlg.addEventListener('click',e=>{
     const b=e.target.closest('button');if(!b)return;
     if('evClose' in b.dataset){dlg.close();return}
     if('evBack' in b.dataset){renderEventsList();return}
     if('evNew' in b.dataset){showEventForm(null);return}
+    if('evPast' in b.dataset){eventsHidePast=!eventsHidePast;try{localStorage.setItem('jot.ui.eventsHidePast',String(eventsHidePast))}catch{}renderEventsList();dlg.querySelector('[data-ev-past]')?.focus();return}
     if('evEdit' in b.dataset){const x=items.find(v=>v.id===Number(b.dataset.evEdit)&&v.t==='日程');if(x)showEventForm(x);return}
     if('evDelete' in b.dataset){void deleteEvent(Number(b.dataset.evDelete));return}
   });
@@ -622,9 +627,14 @@ function ensureEventsDialog(){
         if(eventDraft.repeat&&eventDraft.repeat.freq!=='YEARLY')eventDraft.repeat={...eventDraft.repeat,freq:'YEARLY'};
       }
       renderEventForm(false);
-    }else if(field.matches('[data-ev-field="allDay"]')){
+    }else if(field.matches('[data-ev-field="time"]')){
+      const old=eventDraft?.time,next=field.value||EVENT_DEFAULT_TIME;
+      for(const input of dlg.querySelectorAll('[data-ev-lead-time]'))if(input.value===old)input.value=next;
       readEventForm();
-      const time=dlg.querySelector('[data-ev-field="time"]');if(time)time.disabled=eventDraft.allDay;
+    }else if(field.matches('[data-ev-lead]')){
+      const time=dlg.querySelector(`[data-ev-lead-time="${field.dataset.evLead}"]`);
+      if(time)time.disabled=!field.checked||!canEdit();
+      readEventForm();
     }
   });
   dlg.addEventListener('submit',e=>{
@@ -642,30 +652,38 @@ function openEventsDialog(id=0){
   renderEventsList();
 }
 function renderEventsList(){
-  const dlg=ensureEventsDialog(),body=dlg.querySelector('[data-ev-body]');
+  const dlg=ensureEventsDialog(),body=dlg.querySelector('[data-ev-body]'),toolbar=dlg.querySelector('[data-ev-toolbar]');
   dlg.querySelector('[data-ev-title]').textContent='所有日程';
   dlg.querySelector('[data-ev-sub]').textContent='生日、纪念日和重复安排都放在这里';
-  const rows=items.filter(x=>x.t==='日程').sort((a,b)=>{
+  const today=localDay();
+  const all=items.filter(x=>x.t==='日程').sort((a,b)=>{
     const na=evNext(a)||a.date||'9999-99-99',nb=evNext(b)||b.date||'9999-99-99';
     return na.localeCompare(nb)||String(a.title||'').localeCompare(String(b.title||''),'zh');
   });
-  body.innerHTML=`${rows.length?`<div class="ev-list">${rows.map(x=>{
-    const next=evNext(x);
-    return `<button type="button" class="ev-row" data-ev-edit="${x.id}"><span class="ev-when"><b>${next?evMD(next):evMD(x.date)}</b><small>${next?`下次${next.slice(0,4)!==localDay().slice(0,4)?` ${next.slice(0,4)}`:''}`:'日期'}</small></span><span class="ev-main"><b>${esc(x.title||'无标题')}</b><small>${esc(evRule(x))}</small><small class="ev-when-sub">${x.allDay?'全天':esc(x.time||'09:00')}${x.calendar==='lunar'&&x.lunar?` · ${esc(lunarLabel(x.lunar))}`:''}</small></span><span class="ev-chev" aria-hidden="true">›</span></button>`;
-  }).join('')}</div>`:`<div class="ev-empty"><strong>还没有日程</strong><span>生日、纪念日和重复安排都可以记在这里。</span></div>`}<div class="ev-list-foot"><button type="button" class="ev-primary" data-ev-new ${canEdit()?'':'disabled'}>＋ 新建日程</button><button type="button" data-ev-close>关闭</button></div>`;
+  const rows=eventsHidePast?all.filter(x=>(evNext(x)||x.date||'')>=today):all;
+  toolbar.hidden=false;
+  toolbar.innerHTML=`<button type="button" class="ev-primary" data-ev-new ${canEdit()?'':'disabled'}>＋ 新建日程</button><button type="button" class="ev-past-toggle" data-ev-past aria-pressed="${eventsHidePast}">${eventsHidePast?'显示历史日程':'隐藏历史日程'}</button><button type="button" data-ev-close>关闭</button>`;
+  body.innerHTML=rows.length?`<div class="ev-list">${rows.map(x=>{
+    const next=evNext(x),when=next||x.date||'',past=Boolean(when)&&when<today;
+    return `<button type="button" class="ev-row${past?' is-past':''}" data-ev-edit="${x.id}"><span class="ev-when"><b>${next?evMD(next):evMD(x.date)}</b><small>${next?`下次${next.slice(0,4)!==today.slice(0,4)?` ${next.slice(0,4)}`:''}`:'日期'}</small></span><span class="ev-main"><b>${esc(x.title||'无标题')}</b><small>${esc(evRule(x))}</small><small class="ev-when-sub">${esc(eventTime(x))}${x.calendar==='lunar'&&x.lunar?` · ${esc(lunarLabel(x.lunar))}`:''}</small></span><span class="ev-chev" aria-hidden="true">›</span></button>`;
+  }).join('')}</div>`:`<div class="ev-empty"><strong>${all.length?'没有需要显示的日程':'还没有日程'}</strong><span>${all.length?'今天之前的日程已隐藏，点击「显示历史日程」查看。':'生日、纪念日和重复安排都可以记在这里。'}</span></div>`;
 }
 function renderEventForm(focusTitle=true){
   const dlg=ensureEventsDialog(),body=dlg.querySelector('[data-ev-body]');
+  dlg.querySelector('[data-ev-toolbar]').hidden=true;
   const editing=Boolean(eventEditingId),d=eventDraft;
   dlg.querySelector('[data-ev-title]').textContent=editing?'编辑日程':'新建日程';
   dlg.querySelector('[data-ev-sub]').textContent='日期、农历、重复和提醒';
   const l=d.calendar==='lunar'?(d.lunar||{month:1,day:1,leap:false}):null;
   const monthOptions=Array.from({length:12},(_,i)=>i+1).map(m=>`<option value="${m}" ${l&&l.month===m?'selected':''}>${['正','二','三','四','五','六','七','八','九','十','冬','腊'][m-1]}月</option>`).join('');
   const dayOptions=Array.from({length:30},(_,i)=>i+1).map(n=>`<option value="${n}" ${l&&l.day===n?'selected':''}>${n}</option>`).join('');
-  const leadBoxes=[0,1,3,7].map(n=>`<label class="ev-check"><input type="checkbox" data-ev-lead="${n}" ${d.remind.includes(n)?'checked':''}>${n===0?'当天':`提前 ${n} 天`}</label>`).join('');
   const lunar=d.calendar==='lunar';
   const disabled=canEdit()?'':' disabled';
-  body.innerHTML=`<form class="ev-form" data-ev-form><div class="ev-field"><label for="ev-title">标题</label><input id="ev-title" data-ev-field="title" placeholder="例如：妈妈生日、结婚纪念日" value="${esc(d.title||'')}" autocomplete="off" ${disabled}></div><div class="ev-grid"><label class="ev-field"><span>日历</span><select data-ev-field="calendar" ${disabled}><option value="solar" ${lunar?'':'selected'}>公历</option><option value="lunar" ${lunar?'selected':''}>农历</option></select></label><div class="ev-field"><span>日期</span>${lunar?`<span class="ev-lunar-date"><select data-ev-field="lunarMonth" aria-label="农历月" ${disabled}>${monthOptions}</select><select data-ev-field="lunarDay" aria-label="农历日" ${disabled}>${dayOptions}</select><label class="ev-check ev-leap"><input type="checkbox" data-ev-field="lunarLeap" ${l&&l.leap?'checked':''} ${disabled}>闰月</label></span>`:`<input type="date" data-ev-field="date" aria-label="日期" value="${esc(d.date||'')}" ${disabled}>`}</div></div><div class="ev-grid"><div class="ev-field"><span>时间</span><span class="ev-time-row"><label class="ev-check"><input type="checkbox" data-ev-field="allDay" ${d.allDay?'checked':''} ${disabled}>全天</label><input type="time" data-ev-field="time" aria-label="时间" value="${esc(d.time||'09:00')}" ${d.allDay?'disabled':''} ${disabled}></span></div><div class="ev-field"><span>提醒</span><span class="ev-checks">${leadBoxes}</span></div></div><div class="ev-grid"><label class="ev-field"><span>重复</span><select data-ev-field="repeatFreq" ${disabled}><option value="" ${d.repeat?'':'selected'}>不重复</option><option value="DAILY" ${d.repeat?.freq==='DAILY'?'selected':''} ${lunar?'disabled':''}>每天</option><option value="WEEKLY" ${d.repeat?.freq==='WEEKLY'?'selected':''} ${lunar?'disabled':''}>每周</option><option value="MONTHLY" ${d.repeat?.freq==='MONTHLY'?'selected':''} ${lunar?'disabled':''}>每月</option><option value="YEARLY" ${d.repeat?.freq==='YEARLY'?'selected':''}>每年</option></select></label><label class="ev-field"><span>间隔</span><input type="number" min="1" max="365" data-ev-field="repeatInterval" value="${d.repeat?.interval||1}" ${disabled}></label><label class="ev-field"><span>结束</span><input type="date" data-ev-field="repeatUntil" value="${esc(d.repeat?.until||'')}" ${disabled}></label></div>${lunar?'<p class="ev-hint">农历日程按农历日期每年重复，闰月按所选闰月，没有闰月的年份按普通月。</p>':''}<div class="ev-field"><label for="ev-body">备注</label><textarea id="ev-body" data-ev-field="body" placeholder="补充说明、礼物想法…" spellcheck="false" ${disabled}>${esc(d.body||'')}</textarea></div><footer class="ev-form-foot"><button type="button" data-ev-back>返回列表</button>${editing?`<button type="button" class="ev-danger" data-ev-delete="${d.id}" ${canEdit()?'':'disabled'}>删除</button>`:''}<span></span><button type="button" data-ev-close>取消</button><button type="submit" class="ev-primary" ${canEdit()?'':'disabled'}>保存</button></footer></form>`;
+  const leadBoxes=[1,3,7].map(n=>{
+    const on=d.remind.includes(n);
+    return `<div class="ev-remind-row"><label class="ev-check"><input type="checkbox" data-ev-lead="${n}" ${on?'checked':''} ${disabled}>提前 ${n} 天</label><input type="time" data-ev-lead-time="${n}" aria-label="提前 ${n} 天提醒时间" value="${esc(eventReminderTime(d,n))}" ${on&&canEdit()?'':'disabled'}></div>`;
+  }).join('');
+  body.innerHTML=`<form class="ev-form" data-ev-form><div class="ev-field"><label for="ev-title">标题</label><input id="ev-title" data-ev-field="title" placeholder="例如：妈妈生日、结婚纪念日" value="${esc(d.title||'')}" autocomplete="off" ${disabled}></div><div class="ev-grid"><label class="ev-field"><span>日历</span><select data-ev-field="calendar" ${disabled}><option value="solar" ${lunar?'':'selected'}>公历</option><option value="lunar" ${lunar?'selected':''}>农历</option></select></label><div class="ev-field"><span>日期</span>${lunar?`<span class="ev-lunar-date"><select data-ev-field="lunarMonth" aria-label="农历月" ${disabled}>${monthOptions}</select><select data-ev-field="lunarDay" aria-label="农历日" ${disabled}>${dayOptions}</select><label class="ev-check ev-leap"><input type="checkbox" data-ev-field="lunarLeap" ${l&&l.leap?'checked':''} ${disabled}>闰月</label></span>`:`<input type="date" data-ev-field="date" aria-label="日期" value="${esc(d.date||'')}" ${disabled}>`}</div></div><div class="ev-grid"><div class="ev-field"><span>时间</span><input type="time" data-ev-field="time" aria-label="时间" value="${esc(d.time||EVENT_DEFAULT_TIME)}" ${disabled}></div><div class="ev-field"><span>提醒</span><div class="ev-reminds"><span class="ev-check ev-check-fixed" title="当天一定会提醒"><input type="checkbox" checked disabled aria-label="当天提醒（必选）">当天</span>${leadBoxes}</div></div></div><div class="ev-grid"><label class="ev-field"><span>重复</span><select data-ev-field="repeatFreq" ${disabled}><option value="" ${d.repeat?'':'selected'}>不重复</option><option value="DAILY" ${d.repeat?.freq==='DAILY'?'selected':''} ${lunar?'disabled':''}>每天</option><option value="WEEKLY" ${d.repeat?.freq==='WEEKLY'?'selected':''} ${lunar?'disabled':''}>每周</option><option value="MONTHLY" ${d.repeat?.freq==='MONTHLY'?'selected':''} ${lunar?'disabled':''}>每月</option><option value="YEARLY" ${d.repeat?.freq==='YEARLY'?'selected':''}>每年</option></select></label><label class="ev-field"><span>间隔</span><input type="number" min="1" max="365" data-ev-field="repeatInterval" value="${d.repeat?.interval||1}" ${disabled}></label><label class="ev-field"><span>结束</span><input type="date" data-ev-field="repeatUntil" value="${esc(d.repeat?.until||'')}" ${disabled}></label></div>${lunar?'<p class="ev-hint">农历日程按农历日期每年重复，闰月按所选闰月，没有闰月的年份按普通月。</p>':''}<div class="ev-field"><label for="ev-body">备注</label><textarea id="ev-body" data-ev-field="body" placeholder="补充说明、礼物想法…" spellcheck="false" ${disabled}>${esc(d.body||'')}</textarea></div><footer class="ev-form-foot"><button type="button" data-ev-back>返回列表</button>${editing?`<button type="button" class="ev-danger" data-ev-delete="${d.id}" ${canEdit()?'':'disabled'}>删除</button>`:''}<span></span><button type="button" data-ev-close>取消</button><button type="submit" class="ev-primary" ${canEdit()?'':'disabled'}>保存</button></footer></form>`;
   if(focusTitle){const title=body.querySelector('[data-ev-field="title"]');if(title)title.focus()}
 }
 function readEventForm(){
@@ -673,13 +691,20 @@ function readEventForm(){
   const value=name=>f.querySelector(`[data-ev-field="${name}"]`)?.value||'';
   eventDraft.title=value('title');eventDraft.body=value('body');
   eventDraft.calendar=value('calendar')==='lunar'?'lunar':'solar';
-  eventDraft.allDay=Boolean(f.querySelector('[data-ev-field="allDay"]')?.checked);
-  eventDraft.time=value('time')||'09:00';
+  eventDraft.time=value('time')||EVENT_DEFAULT_TIME;
   if(eventDraft.calendar==='solar')eventDraft.date=value('date')||eventDraft.date;
   else if(f.querySelector('[data-ev-field="lunarMonth"]')){const month=Number(value('lunarMonth'))||1,day=Number(value('lunarDay'))||1;eventDraft.lunar={month,day,leap:Boolean(f.querySelector('[data-ev-field="lunarLeap"]')?.checked),year:eventDraft.lunar?.year}}
   const freq=value('repeatFreq');
   eventDraft.repeat=freq?{freq,interval:Math.max(1,Math.min(365,Number(value('repeatInterval'))||1)),until:value('repeatUntil')}:null;
-  eventDraft.remind=[...f.querySelectorAll('[data-ev-lead]')].filter(el=>el.checked).map(el=>Number(el.dataset.evLead));
+  const remind=[0],remindTimes={};
+  for(const el of f.querySelectorAll('[data-ev-lead]')){
+    if(!el.checked)continue;
+    const lead=Number(el.dataset.evLead);remind.push(lead);
+    const t=f.querySelector(`[data-ev-lead-time="${lead}"]`)?.value||'';
+    if(t&&t!==eventDraft.time)remindTimes[lead]=t;
+  }
+  eventDraft.remind=eventReminders({remind});
+  eventDraft.remindTimes=eventRemindTimes({remind:eventDraft.remind,remindTimes});
 }
 function showEventForm(x){
   eventEditingId=x?.id||0;eventDraft=x?eventDraftFrom(x):newEventDraft();
@@ -708,15 +733,18 @@ function saveEvent(){
   }else if(!parseDate(date)){toast('请选择日期');return}
   if(d.repeat&&d.repeat.until&&d.repeat.until<date){toast('结束日期早于开始日期');return}
   const repeat=d.repeat?{freq:calendar==='lunar'?'YEARLY':d.repeat.freq,interval:Math.max(1,Math.min(365,d.repeat.interval||1)),until:d.repeat.until||''}:null;
-  const time=d.allDay?'09:00':(d.time||'09:00');
-  const remind=[...new Set(d.remind||[])].sort((a,b)=>a-b);
+  const time=d.time;
+  if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)){toast('请选择时间');return}
+  const remind=eventReminders({remind:d.remind});
+  const remindTimes=eventRemindTimes({remind,remindTimes:d.remindTimes});
   if(eventEditingId){
     const x=items.find(v=>v.id===eventEditingId);
     if(!x){toast('日程已不存在');eventsDialog?.close();return}
-    Object.assign(x,{title,body:d.body,date,time,allDay:Boolean(d.allDay),calendar,lunar,repeat,remind});
+    Object.assign(x,{title,body:d.body,date,time,calendar,lunar,repeat,remind,remindTimes});
+    delete x.allDay;
     changed(x);toast('日程已保存');
   }else{
-    const x=add({t:'日程',title,body:d.body||'',date,time,allDay:Boolean(d.allDay),calendar,lunar,repeat,remind,g:'',p:'',done:false,doneAt:'',next:false,no:0});
+    const x=add({t:'日程',title,body:d.body||'',date,time,calendar,lunar,repeat,remind,remindTimes,g:'',p:'',done:false,doneAt:'',next:false,no:0});
     persist(x);toast('日程已创建');
   }
   eventsDialog?.close();render();
@@ -923,6 +951,8 @@ function render(changedIds){
   for(const b of layoutToggle.querySelectorAll('[data-layout]')){const on=b.dataset.layout===todoLayout;b.setAttribute('aria-pressed',String(on));b.classList.toggle('sel',on)}
   completedToggle.setAttribute('aria-pressed',String(completedShown()));
   completedToggle.hidden=calendarView||trashView||(!query&&view!=='所有')||(Boolean(query)&&filter==='笔记');
+  recentEventsToggle.setAttribute('aria-pressed',String(recentEventsShown()));
+  recentEventsToggle.hidden=calendarView||trashView||Boolean(query)||view!=='最近';
   $('.compose').hidden=calendarView||trashView;
   if(calendarView)$('.rows').innerHTML='';
   else if(trashView)$('.rows').innerHTML=trashRows();

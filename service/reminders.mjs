@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {eventOccurrences,addDays,dateKey} from '../shared/recurrence.js';
+import {eventOccurrences,addDays,dateKey,eventReminderTime,eventReminders} from '../shared/recurrence.js';
 
 const CHECK_MS=30*1000;
 // 服务端重启或短暂离线后，只补发最近两小时的提醒；更早的静默记为已处理。
@@ -27,7 +27,8 @@ function readSendKey(){
   try{return fs.readFileSync(sendKeyFile,'utf8').trim()}catch{return ''}
 }
 
-function message(x,hm){
+const LEAD_TITLE={1:'提前一天',3:'提前三天',7:'提前七天'};
+function message(x,hm,lead){
   const [month,day]=[Number(x.date.slice(5,7)),Number(x.date.slice(8,10))];
   const name=clip(x.title||'无标题',60);
   const short=clip(`Jot · ${month}月${day}日 ${hm}${x.g?` · ${x.g}`:''}`,200);
@@ -40,7 +41,8 @@ function message(x,hm){
   // 没装 App 或没配置入口时仍可用下面的浏览器链接。
   const openApp=`[打开 Jot](scopen://top.fnaio.direct?jot=1&jotItem=${x.id}&sc.component=top.fnaio.direct/top.fnaio.direct.JotActivity&sc.button=1&sc.style=default&sc.icon=external-link&sc.title=${encodeURIComponent('打开 Jot')})`;
   lines.push('',openApp,'',`[在浏览器打开](${baseUrl}/app?item=${x.id})`);
-  return {title:clip(`⏰ 定时 · ${name}`,100),short,desp:lines.join('\n'),tags:['Jot']};
+  const prefix=lead>0?`⏰ ${LEAD_TITLE[lead]||`提前${lead}天`}`:'⏰ 定时';
+  return {title:clip(`${prefix} · ${name}`,100),short,desp:lines.join('\n'),tags:['Jot']};
 }
 
 async function push(payload){
@@ -121,14 +123,13 @@ export function startReminders({root,readAll,log=console}){
   }
 
   async function remindEvent(x,now){
-    if(!x.date||x.done||!Array.isArray(x.remind)||!x.remind.length)return;
-    const leads=[...new Set(x.remind.map(Number).filter(n=>Number.isInteger(n)&&n>=0&&n<=30))];
-    if(!leads.length)return;
-    const hm=x.allDay?DEFAULT_TIME:clock.test(x.time||'')?x.time:DEFAULT_TIME;
+    if(!x.date||x.done)return;
+    const leads=eventReminders(x);
     const today=dateKey(new Date(now));
     const start=addDays(today,-2),end=addDays(today,Math.max(...leads)+2);
     for(const occurrence of eventOccurrences(x,start,end)){
       for(const lead of leads){
+        const hm=eventReminderTime(x,lead);
         const reminderDate=addDays(occurrence,-lead);
         const dueAt=new Date(`${reminderDate}T${hm}:00`).getTime();
         if(!Number.isFinite(dueAt)||dueAt>now)continue;
@@ -140,7 +141,7 @@ export function startReminders({root,readAll,log=console}){
           state[key]={at:new Date().toISOString(),ok:true,skipped:true};save();continue;
         }
         try{
-          const result=await push(message({...x,date:occurrence},hm));
+          const result=await push(message({...x,date:occurrence},hm,lead));
           state[key]={at:new Date().toISOString(),ok:true};save();
           log.log?.(`Jot 日程提醒已发送：${x.title||'无标题'}（${occurrence} ${hm}，提前 ${lead} 天）pushid=${result.pushid}`);
         }catch(error){
