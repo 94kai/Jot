@@ -1,5 +1,5 @@
 import {defaultGroups,validGroup,validNoteGroup,splitLegacyGroups,notePathSep,moveGroup} from '../shared/groups.js';
-import {eventTime,eventReminders,eventRemindTimes,EVENT_DEFAULT_TIME} from '../shared/recurrence.js';
+import {eventTime,eventReminders,eventRemindTimes,eventReminderTime,eventOccurrences,EVENT_DEFAULT_TIME,addDays,dateKey,parseDate} from '../shared/recurrence.js';
 import {startReminders} from './reminders.mjs';
 import {handleAi} from './ai.mjs';
 import http from 'node:http';
@@ -91,6 +91,9 @@ function checkpointDue(id,dir){
 }
 function readFile(file){const raw=fs.readFileSync(file,'utf8');const end=raw.indexOf('\n---\n',4);if(end<0)throw Error('invalid note');return {...JSON.parse(raw.slice(4,end)),body:raw.slice(end+5)}}
 const read=id=>readFile(notePath(id));
+// 提醒服务每 30 秒扫描一次，复用这份内存缓存，避免反复读全部笔记文件。
+let reminderCache=null;
+const invalidateReminderCache=()=>{reminderCache=null};
 function flushDir(dir){const fd=fs.openSync(dir,'r');try{fs.fsyncSync(fd)}finally{fs.closeSync(fd)}}
 // Sync every change; keep the state before the first edit in each checkpoint window.
 function writeNote(meta,body,prev){
@@ -106,6 +109,7 @@ function writeNote(meta,body,prev){
     lastCheckpoint.set(meta.id,fs.statSync(snapshot).mtimeMs);
   }
   atomic(current,'---\n'+JSON.stringify(meta)+'\n---\n'+body);
+  invalidateReminderCache();
 }
 function history(id,requested){
   if(!fs.existsSync(notePath(id)))fail(404,'条目不存在');
@@ -150,6 +154,7 @@ function trashNotes(){
   }).sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt));
 }
 const all=()=>fs.readdirSync(notes).filter(f=>/^\d+\.md$/.test(f)).map(f=>read(f.slice(0,-3)));
+const readAllForReminders=()=>reminderCache||(reminderCache=all());
 const catalogFile=path.join(root,'groups.json');
 const defaultCatalog=()=>({todo:[...defaultGroups],note:[...defaultGroups]});
 function migrateCatalog(){
@@ -227,6 +232,39 @@ try{
   const cookie=(req.headers.cookie||'').match(/(?:^|;\s*)jot=([a-f0-9]{48})\.([a-f0-9]{64})(?:;|$)/);
   if(!(cookie&&equal(cookie[2],sign(cookie[1])))&&!equal(req.headers.authorization,'Bearer '+secret))fail(401,'需要连接 Jot');
   if(url.startsWith('/api/ai/'))return handleAi(req,res,req.url,root);
+  if(url==='/api/agenda'&&req.method==='GET'){
+    const raw=new URLSearchParams(req.url.split('?')[1]||'').get('date');
+    const today=raw?(parseDate(raw)?raw:null):dateKey(new Date());
+    if(!today)fail(400,'日期格式错误');
+    const tomorrow=addDays(today,1),todayItems=[],tomorrowItems=[];
+    const push=(day,item)=>{if(day===today)todayItems.push(item);else if(day===tomorrow)tomorrowItems.push(item)};
+    for(const x of all()){
+      if(x.t==='TODO'){
+        if(!x.date||(x.date!==today&&x.date!==tomorrow))continue;
+        push(x.date,{kind:'todo',id:x.id,title:x.title||'无标题',time:x.time||'09:00',done:Boolean(x.done)});
+      }else if(x.t==='日程'){
+        for(const occurrence of eventOccurrences(x,today,tomorrow))push(occurrence,{kind:'event',id:x.id,title:x.title||'无标题',time:eventTime(x),done:false});
+        const leads=eventReminders(x).filter(n=>n>0);
+        if(!leads.length)continue;
+        const maxLead=Math.max(...leads);
+        for(const occurrence of eventOccurrences(x,today,addDays(tomorrow,maxLead))){
+          for(const lead of leads){
+            const day=addDays(occurrence,-lead);
+            if(day!==today&&day!==tomorrow)continue;
+            push(day,{kind:'remind',id:x.id,title:x.title||'无标题',time:eventReminderTime(x,lead),done:false,lead,occurrence});
+          }
+        }
+      }
+    }
+    const rank={event:0,remind:1,todo:2};
+    const order=(a,b)=>{
+      if(Boolean(a.done)!==Boolean(b.done))return a.done?1:-1;
+      if(a.time!==b.time)return a.time<b.time?-1:1;
+      return (rank[a.kind]-rank[b.kind])||String(a.title).localeCompare(String(b.title),'zh');
+    };
+    todayItems.sort(order);tomorrowItems.sort(order);
+    return send(200,{today:{date:today,items:todayItems},tomorrow:{date:tomorrow,items:tomorrowItems}});
+  }
   if(url==='/api/sync'&&req.method==='GET'){
     const since=new URLSearchParams(req.url.slice(url.length+1)).get('since');
     const {page,reason}=syncSince(since),summary=syncSummary(req,since,page,reason);
@@ -293,7 +331,7 @@ try{
     if(req.method==='POST'&&trashMatch[2]){
       if(fs.existsSync(notePath(id)))fail(409,'已有同编号条目，无法还原');
       const {body,...meta}=readFile(file);
-      fs.renameSync(file,notePath(id));logChange(id);
+      fs.renameSync(file,notePath(id));invalidateReminderCache();logChange(id);
       // A group may have been removed while the note sat in the trash.
       if(meta.g&&!catalog()[meta.t==='TODO'?'todo':'note'].includes(meta.g)){meta.g='';meta.rev++;meta.updatedAt=new Date().toISOString();writeNote(meta,body,null)}
       flushDir(trash);flushDir(notes);flushDir(root);audit('restore',id,meta.rev);return send(200,{...meta,body})}
@@ -311,7 +349,7 @@ try{
     const current=read(id);if(current.rev!==rev)return send(409,{current});
     fs.mkdirSync(trash,{recursive:true,mode:0o700});
     if(fs.existsSync(trashPath(id)))fail(409,'回收站已有同编号条目');
-    fs.renameSync(notePath(id),trashPath(id));logChange(id);const now=new Date();fs.utimesSync(trashPath(id),now,now);lastCheckpoint.delete(id);
+    fs.renameSync(notePath(id),trashPath(id));invalidateReminderCache();logChange(id);const now=new Date();fs.utimesSync(trashPath(id),now,now);lastCheckpoint.delete(id);
     flushDir(trash);flushDir(notes);flushDir(root);audit('delete',id,current.rev);return send(200,{ok:true})}
   if(match&&req.method==='PUT'){
     const id=Number(match[1]);let x;try{x=JSON.parse(await bytes(req,4*1024*1024))}catch(e){if(e.code===413)throw e;fail(400,'JSON 格式错误')}
@@ -336,4 +374,4 @@ try{
 const purged=purgeTrash();if(purged)console.log(`回收站已清理 ${purged} 条超过 30 天的记录`);
 setInterval(()=>{const n=purgeTrash();if(n)console.log(`回收站已清理 ${n} 条超过 30 天的记录`)},60*60*1000).unref();
 (tls?https.createServer(tls,handle):http.createServer(handle)).listen(Number(process.env.PORT||4173),process.env.HOST||'127.0.0.1',function(){console.log(`Jot: ${tls?'https':'http'}://${this.address().address}:${this.address().port}  Token 文件: ${tokenPath}`)});
-startReminders({root,readAll:all});
+startReminders({root,readAll:readAllForReminders});

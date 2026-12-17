@@ -676,17 +676,23 @@ function eventBarPanelDay(label,dayKey,rows,nowDay,nowMinutes){
 }
 function updateEventBarPast(){
   const now=new Date(),nowDay=localDay(),nowMinutes=now.getHours()*60+now.getMinutes();
+  let hasUpcomingToday=false;
   for(const el of document.querySelectorAll('#event-bar [data-event-open][data-event-day]')){
-    el.classList.toggle('past',eventBarPast(el.dataset.eventDay,el.dataset.eventTime,nowDay,nowMinutes));
+    const past=eventBarPast(el.dataset.eventDay,el.dataset.eventTime,nowDay,nowMinutes);
+    el.classList.toggle('past',past);
+    if(el.dataset.eventDay===nowDay&&!past)hasUpcomingToday=true;
   }
+  const bar=document.getElementById('event-bar');
+  if(bar)bar.classList.toggle('has-today',hasUpcomingToday);
 }
 function renderEventBar(){
   const bar=document.getElementById('event-bar');if(!bar)return;
   const {today,tomorrow,todayRows,tomorrowRows}=eventBarData();
-  if(!todayRows.length&&!tomorrowRows.length){bar.hidden=true;eventBarOpen=false;return}
+  if(!todayRows.length&&!tomorrowRows.length){bar.hidden=true;bar.classList.remove('has-today');eventBarOpen=false;return}
   const now=new Date(),nowMinutes=now.getHours()*60+now.getMinutes();
   const labelToday='今天',labelTomorrow='明天';
   bar.hidden=false;
+  bar.classList.toggle('has-today',todayRows.some(row=>!eventBarPast(today,row.time,today,nowMinutes)));
   const groups=[eventBarGroup(labelToday,today,todayRows,today,nowMinutes),eventBarGroup(labelTomorrow,tomorrow,tomorrowRows,today,nowMinutes)].filter(Boolean).join('<span class="event-bar-sep"></span>');
   const groupsEl=document.getElementById('event-bar-groups');if(groupsEl)groupsEl.innerHTML=groups;
   const counts=document.getElementById('event-bar-counts');

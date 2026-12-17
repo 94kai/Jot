@@ -222,6 +222,8 @@ def main():
     cli = argparse.ArgumentParser(description='Jot 待办、笔记、日程与全文检索；输出 JSON')
     cmds = cli.add_subparsers(dest='cmd', required=True)
     cmds.add_parser('groups', help='列出待办和笔记的分组')
+    p = cmds.add_parser('agenda', help='查看指定日期和次日的日程、提醒、待办合并视图')
+    p.add_argument('--date', type=date_value, help='以这一天为今天，默认今天')
     p = cmds.add_parser('schedules', help='查看日程（只看日程，不含待办）')
     p.add_argument('--date', type=date_value, help='只看下一次发生在这一天的日程')
     p.add_argument('--from', dest='from_date', type=date_value, help='下一次发生不早于这一天')
@@ -327,6 +329,9 @@ def main():
 
     cmd = args.cmd
     if cmd == 'groups': return api('groups')
+    if cmd == 'agenda':
+        date = args.date or dt.date.today().isoformat()
+        return api('agenda?date=' + date)
     if cmd == 'schedules':
         if not 1 <= args.limit <= 100 or args.offset < 0:
             cli.error('limit 取 1–100，offset 不可为负')
