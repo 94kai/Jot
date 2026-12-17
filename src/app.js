@@ -9,7 +9,7 @@ import {openHistory} from './history.js';
 import {pruneUndo} from './undo.js';
 import {mountAi,openAi} from './ai/index.jsx';
 import {dayInfo,holidaySpan,holidayName,lunarDate} from './calendar-info.js';
-import {eventOccurrences,nextEventOccurrence,advanceRepeatDate,nextRepeatDate,lunarToSolar,lunarLabel,repeatSummary,reminderSummary,solarLunar,parseDate,eventTime,eventReminders,eventRemindTimes,eventReminderTime,EVENT_DEFAULT_TIME} from '../shared/recurrence.js';
+import {eventOccurrences,nextEventOccurrence,advanceRepeatDate,nextRepeatDate,lunarToSolar,lunarLabel,repeatSummary,reminderSummary,solarLunar,parseDate,eventTime,eventReminders,eventRemindTimes,eventReminderTime,EVENT_DEFAULT_TIME,addDays} from '../shared/recurrence.js';
 
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function brief(body){const lines=(body||'').split('\n').map(s=>s.trim()).filter(Boolean);for(const line of lines){const text=line.replace(/!\[[^\]]*\]\([^)]*\)/g,'').trim();if(text)return text}return lines.length?'图片':'暂无正文'}
@@ -310,6 +310,7 @@ async function shareDialog(x){
 }
 function showInfo(x){const dlg=document.createElement('dialog');dlg.className='item-info';dlg.setAttribute('aria-label','条目详情');dlg.innerHTML=`<h3>详情</h3><dl><dt>计划时间</dt><dd>${x.date?esc(dateText(x.date)+' '+(x.time||'09:00')):'未设置'}</dd>${x.done?`<dt>完成时间</dt><dd>${esc(timeLabel(completedAt(x)))}</dd>`:''}<dt>创建时间</dt><dd>${esc(timeLabel(x.createdAt))}</dd><dt>最后编辑时间</dt><dd>${esc(timeLabel(x.updatedAt,x.updated))}</dd></dl><button autofocus>关闭</button>`;document.body.append(dlg);dlg.querySelector('button').onclick=()=>dlg.close();dlg.onclose=()=>dlg.remove();dlg.showModal()}
 const repeatIcon=()=>icon('<path d="M17 2l4 4-4 4" stroke-linecap="round"/><path d="M3 11V9a4 4 0 0 1 4-4h14" stroke-linecap="round"/><path d="M7 22l-4-4 4-4" stroke-linecap="round"/><path d="M21 13v2a4 4 0 0 1-4 4H3" stroke-linecap="round"/>');
+const remindIcon=icon('<path d="M6 9a6 6 0 0 1 12 0c0 4.5 1.6 6 2 6H4c.4 0 2-1.5 2-6z" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 19a2.2 2.2 0 0 0 4 0" stroke-linecap="round"/>');
 function row(x){const prio=effectivePriority(x);let lead=x.t==='TODO'?`<input aria-label="切换任务完成状态${prio?'，'+prio+'优先级':''}" title="${prio?prio+'优先级':'切换完成状态'}" type="checkbox" data-check="${x.id}" ${x.done?'checked':''} ${prio?`data-prio="${esc(prio)}"`:''}>`:x.t==='日程'?`<span class="noteicon event">${star(true)}</span>`:`<span class="noteicon">${typeIcon(false)}</span>`;const hideGroup=!query&&((view==='所有'&&todoLayout==='grouped')||view==='所有笔记'||view==='收件箱'||(isNoteView(view)&&view===x.g)||(isNoteView(view)&&view!=='所有笔记'&&view!=='收件箱'&&noteHasSubgroups(view)));const doneView=view==='已完成'&&!query;const doneMeta=doneView&&x.done?`<span class="row-done" title="完成于 ${esc(completedAt(x)?deletedLabel(completedAt(x)):'时间未知')}">${doneClock(completedAt(x))?doneIcon+esc(doneClock(completedAt(x))):'时间未知'}</span>`:'';const modMeta=view==='最近'&&!query?`<span class="row-time" title="最后修改 ${esc(docTime(x.updatedAt,x.updated))}">${doneIcon}${esc(doneClock(x.updatedAt||x.createdAt))}</span>`:'';const meta=[
   doneMeta,
   x.g&&!hideGroup?`<span class="tagpill">${esc(x.g)}</span>`:'',
@@ -498,10 +499,13 @@ function renderCalendar(){
     if(x.t!=='日程')continue;
     for(const key of eventOccurrences(x,gridStart,gridEnd))push(key,x);
   }
+  for(const r of eventReminderEntries(gridStart,gridEnd))push(r.date,r);
   for(const list of byDate.values())list.sort((a,b)=>{
     const ta=calTime(a),tb=calTime(b);
     if(ta!==tb)return ta<tb?-1:1;
-    if(a.done!==b.done)return a.done?1:-1;
+    const ad=Boolean(a.done),bd=Boolean(b.done);
+    if(ad!==bd)return ad?1:-1;
+    if((a.t==='提醒')!==(b.t==='提醒'))return a.t==='提醒'?1:-1;
     return (Date.parse(b.updatedAt||0)||0)-(Date.parse(a.updatedAt||0)||0);
   });
   let monthTotal=0,monthOpen=0;
@@ -512,15 +516,19 @@ function renderCalendar(){
   }
   const chip=(x,key)=>{
     const title=x.title||'无标题';
+    const isRemind=x.t==='提醒';
     const isEvent=x.t==='日程';
-    const mark=isEvent
+    const mark=isRemind
+      ? `<span class="cal-remind-mark" aria-hidden="true">${remindIcon}</span>`
+      : isEvent
       ? `<span class="cal-event-mark" aria-hidden="true">✦</span>`
       : x.t==='TODO'
       ? `<span class="cal-prio${x.done?' is-done':''}" data-prio="${esc(effectivePriority(x))}" aria-hidden="true">${x.done?'✓':''}</span>`
       : `<span class="cal-note-mark" aria-hidden="true">${typeIcon(false)}</span>`;
-    const cls=isEvent?'is-event':x.t==='TODO'?'is-todo':'is-note';
-    const attr=isEvent?`data-event-open="${x.id}"`:`data-cal-open="${x.id}"`;
-    return `<button type="button" class="cal-chip ${cls}${x.done?' is-done':''}" ${attr} data-cal-day="${key}" title="${esc(title)}${x.repeat?` · ${esc(repeatSummary(x.repeat))}`:''}">${mark}<span class="cal-chip-title">${esc(title)}</span></button>`;
+    const cls=isRemind?'is-remind':isEvent?'is-event':x.t==='TODO'?'is-todo':'is-note';
+    const attr=isRemind||isEvent?`data-event-open="${x.id}"`:`data-cal-open="${x.id}"`;
+    const tip=isRemind?`${title} · 提前 ${x.lead} 天提醒`:`${title}${x.repeat?` · ${repeatSummary(x.repeat)}`:''}`;
+    return `<button type="button" class="cal-chip ${cls}${x.done?' is-done':''}" ${attr} data-cal-day="${key}" title="${esc(tip)}">${mark}<span class="cal-chip-title">${esc(title)}</span></button>`;
   };
   const cell=d=>{
     const key=calOf(d),inMonth=d.getMonth()===m-1;
@@ -568,6 +576,9 @@ function renderCalendar(){
   const editable=canEdit();
   const placeholder=editable?`添加到 ${dayLabel}…`:'同步后可添加…';
   const row=x=>{
+    if(x.t==='提醒'){
+      return `<div class="cal-row is-remind"><span class="cal-row-time">${esc(x.time)}</span><span class="cal-row-event" aria-hidden="true">${remindIcon}</span><button type="button" class="cal-row-entry" data-event-open="${x.id}"><b>${esc(x.title||'无标题')}</b><small><span class="cal-remind-tag">提前 ${x.lead} 天提醒</span> · ${esc(calMD(x.occurrence))}</small></button></div>`;
+    }
     if(x.t==='日程'){
       const bits=[x.lunar?lunarLabel(x.lunar):'',x.repeat?repeatSummary(x.repeat):''].filter(Boolean).join(' · ');
       return `<div class="cal-row is-event"><span class="cal-row-time">${esc(calTime(x))}</span><span class="cal-row-event" aria-hidden="true">✦</span><button type="button" class="cal-row-entry" data-event-open="${x.id}"><b>${esc(x.title||'无标题')}</b>${bits?`<small>${esc(bits)}</small>`:''}</button></div>`;
@@ -603,6 +614,103 @@ function eventDraftFrom(x){
 function newEventDraft(){
   return {id:0,t:'日程',title:'',body:'',date:calParse(calSelected)?calSelected:localDay(),time:EVENT_DEFAULT_TIME,calendar:'solar',lunar:null,repeat:null,remind:[0],remindTimes:{}};
 }
+// 全局「今天 / 明天」日程条：桌面直接平铺，窄屏收起，点开下拉面板。
+let eventBarOpen=false;
+const eventBarMinutes=hm=>{const [h,m]=String(hm).split(':').map(Number);return (h||0)*60+(m||0)};
+function eventReminderEntries(startKey,endKey){
+  const out=[];
+  for(const x of items){
+    if(x.t!=='日程')continue;
+    const leads=eventReminders(x).filter(n=>n>0);
+    if(!leads.length)continue;
+    const maxLead=Math.max(...leads);
+    for(const occurrence of eventOccurrences(x,startKey,addDays(endKey,maxLead))){
+      for(const lead of leads){
+        const day=addDays(occurrence,-lead);
+        if(day<startKey||day>endKey)continue;
+        out.push({t:'提醒',id:x.id,title:x.title||'无标题',date:day,time:eventReminderTime(x,lead),lead,occurrence});
+      }
+    }
+  }
+  return out;
+}
+function eventBarData(){
+  const today=localDay(),tomorrow=addDays(today,1);
+  const todayRows=[],tomorrowRows=[];
+  const add=(row,key)=>{if(key===today)todayRows.push(row);else if(key===tomorrow)tomorrowRows.push(row)};
+  for(const x of items){
+    if(x.t!=='日程')continue;
+    for(const key of eventOccurrences(x,today,tomorrow)){
+      add({id:x.id,title:x.title||'无标题',time:eventTime(x),kind:'event'},key);
+    }
+  }
+  for(const r of eventReminderEntries(today,tomorrow))add({id:r.id,title:r.title,time:r.time,kind:'remind',lead:r.lead,occurrence:r.occurrence},r.date);
+  const order=(a,b)=>a.time.localeCompare(b.time)||(a.kind===b.kind?0:a.kind==='event'?-1:1)||a.title.localeCompare(b.title,'zh');
+  todayRows.sort(order);tomorrowRows.sort(order);
+  return {today,tomorrow,todayRows,tomorrowRows};
+}
+const eventBarPast=(dayKey,time,nowDay,nowMinutes)=>dayKey===nowDay&&eventBarMinutes(time)<nowMinutes;
+function eventBarChip(row,dayKey,nowDay,nowMinutes){
+  const past=eventBarPast(dayKey,row.time,nowDay,nowMinutes);
+  const remind=row.kind==='remind';
+  const mark=remind?`<span class="event-bar-remind-mark" aria-hidden="true">${remindIcon}</span>`:'';
+  const lead=remind?`<span class="lead">提前${row.lead}天</span>`:'';
+  return `<button type="button" class="event-bar-chip${past?' past':''}${remind?' remind':''}" data-event-open="${row.id}" data-event-day="${esc(dayKey)}" data-event-time="${esc(row.time)}" title="${esc(row.title)} · ${remind?`提前 ${row.lead} 天提醒 · `:''}${esc(row.time)}">${mark}<span class="t">${esc(row.time)}</span><span class="title">${esc(row.title)}</span>${lead}</button>`;
+}
+function eventBarPanelRow(row,dayKey,nowDay,nowMinutes){
+  const past=eventBarPast(dayKey,row.time,nowDay,nowMinutes);
+  const remind=row.kind==='remind';
+  const mark=remind?`<span class="event-bar-remind-mark" aria-hidden="true">${remindIcon}</span>`:'';
+  const lead=remind?`<span class="lead">提前${row.lead}天</span>`:'';
+  return `<button type="button" class="event-bar-panel-row${past?' past':''}${remind?' remind':''}" data-event-open="${row.id}" data-event-day="${esc(dayKey)}" data-event-time="${esc(row.time)}" title="${esc(row.title)} · ${remind?`提前 ${row.lead} 天提醒 · `:''}${esc(row.time)}">${mark}<span class="t">${esc(row.time)}</span><span class="title">${esc(row.title)}</span>${lead}</button>`;
+}
+function eventBarGroup(label,dayKey,rows,nowDay,nowMinutes){
+  if(!rows.length)return '';
+  const chips=rows.slice(0,2).map(row=>eventBarChip(row,dayKey,nowDay,nowMinutes)).join('');
+  const more=rows.length>2?`<button type="button" class="event-bar-chip more" data-event-all title="查看全部日程">+${rows.length-2}</button>`:'';
+  return `<div class="event-bar-group"><span class="event-bar-day${dayKey===nowDay?'':' tomorrow'}">${esc(label)}<span class="n">${rows.length}</span></span>${chips}${more}</div>`;
+}
+function eventBarPanelDay(label,dayKey,rows,nowDay,nowMinutes){
+  if(!rows.length)return '';
+  return `<div class="event-bar-panel-day"><div class="day-head"><span class="pill${dayKey===nowDay?'':' tomorrow'}">${esc(label)}</span><span class="n">${rows.length} 项</span></div>${rows.map(row=>eventBarPanelRow(row,dayKey,nowDay,nowMinutes)).join('')}</div>`;
+}
+function updateEventBarPast(){
+  const now=new Date(),nowDay=localDay(),nowMinutes=now.getHours()*60+now.getMinutes();
+  for(const el of document.querySelectorAll('#event-bar [data-event-open][data-event-day]')){
+    el.classList.toggle('past',eventBarPast(el.dataset.eventDay,el.dataset.eventTime,nowDay,nowMinutes));
+  }
+}
+function renderEventBar(){
+  const bar=document.getElementById('event-bar');if(!bar)return;
+  const {today,tomorrow,todayRows,tomorrowRows}=eventBarData();
+  if(!todayRows.length&&!tomorrowRows.length){bar.hidden=true;eventBarOpen=false;return}
+  const now=new Date(),nowMinutes=now.getHours()*60+now.getMinutes();
+  const labelToday='今天',labelTomorrow='明天';
+  bar.hidden=false;
+  const groups=[eventBarGroup(labelToday,today,todayRows,today,nowMinutes),eventBarGroup(labelTomorrow,tomorrow,tomorrowRows,today,nowMinutes)].filter(Boolean).join('<span class="event-bar-sep"></span>');
+  const groupsEl=document.getElementById('event-bar-groups');if(groupsEl)groupsEl.innerHTML=groups;
+  const counts=document.getElementById('event-bar-counts');
+  if(counts)counts.innerHTML=`<span class="event-bar-count">今天 <b>${todayRows.length}</b></span><span class="event-bar-count tomorrow">明天 <b>${tomorrowRows.length}</b></span>`;
+  const panel=document.getElementById('event-bar-panel');
+  if(panel){
+    panel.innerHTML=[eventBarPanelDay(labelToday,today,todayRows,today,nowMinutes),eventBarPanelDay(labelTomorrow,tomorrow,tomorrowRows,today,nowMinutes)].filter(Boolean).join('')+`<div class="event-bar-panel-foot"><button type="button" data-event-all>全部日程 ›</button></div>`;
+    panel.hidden=!eventBarOpen;
+  }
+  const toggle=document.getElementById('event-bar-toggle');
+  if(toggle)toggle.setAttribute('aria-expanded',String(eventBarOpen));
+  bar.classList.toggle('open',eventBarOpen);
+}
+const eventBarEl=document.getElementById('event-bar');
+eventBarEl?.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.id==='event-bar-toggle'){eventBarOpen=!eventBarOpen;renderEventBar();return}
+  if('eventAll' in b.dataset){eventBarOpen=false;renderEventBar();openEventsDialog();return}
+  if(b.dataset.eventOpen){const id=Number(b.dataset.eventOpen);if(!id)return;eventBarOpen=false;renderEventBar();openEventsDialog(id)}
+});
+document.addEventListener('pointerdown',e=>{
+  if(!eventBarOpen||e.target.closest?.('#event-bar'))return;
+  eventBarOpen=false;renderEventBar();
+},true);
 function ensureEventsDialog(){
   if(eventsDialog)return eventsDialog;
   const dlg=document.createElement('dialog');
@@ -977,6 +1085,7 @@ function render(changedIds){
   applyAccess();
   paintListCursor();
   if(placeScroll){placeScroll=false;requestAnimationFrame(()=>document.querySelector('.rows .item.chosen')?.scrollIntoView({block:'center'}))}
+  renderEventBar();
   savePlace();
 }
 
@@ -1442,8 +1551,8 @@ function startNoteGroupPrefix(){
   paintNoteGroupKeys();
   clearTimeout(gTimer);gTimer=setTimeout(clearNoteGroupPrefix,8000);
 }
-wideNav.addEventListener('change',()=>{if(wideNav.matches)$('.app').dataset.navOpen='false';updateNavToggle()});
-setInterval(()=>{updateDocTimes();refreshDueBadges();const today=localDay();if(today!==calToday){calToday=today;if(view==='日历')renderCalendar()}},60000);
+wideNav.addEventListener('change',()=>{if(wideNav.matches){$('.app').dataset.navOpen='false';eventBarOpen=false;renderEventBar()}updateNavToggle()});
+setInterval(()=>{updateDocTimes();refreshDueBadges();updateEventBarPast();const today=localDay();if(today!==calToday){calToday=today;if(view==='日历')renderCalendar();renderEventBar()}},60000);
 $('.detail').addEventListener('scroll',()=>{if(!tocOpen)return;cancelAnimationFrame(tocFrame);tocFrame=requestAnimationFrame(()=>markTocActive())},{passive:true});
 document.addEventListener('keydown',e=>{
   if(e.defaultPrevented||$('.app').inert||document.querySelector('dialog[open]'))return;
@@ -1517,6 +1626,7 @@ document.addEventListener('keydown',e=>{
     if(m){m.open=false;m.querySelector('summary').focus();countShortcut('escape');return}
     if(tocOpen){setTocOpen(false);$('.toc-toggle')?.focus();countShortcut('escape');return}
     if(focusMode){focusMode=false;applyFocus();countShortcut('escape');return}
+    if(eventBarOpen){eventBarOpen=false;renderEventBar();countShortcut('escape');return}
     if(calendarOpen){closeCalendarDetail();countShortcut('escape');return}
     if(matchMedia('(width < 600px)').matches&&$('.app').dataset.page==='detail'){page('list');countShortcut('escape');return}
     if(navOpen()){setNavOpen(false);countShortcut('escape')}
