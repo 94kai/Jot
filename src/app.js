@@ -528,7 +528,8 @@ function renderCalendar(){
     const cls=isRemind?'is-remind':isEvent?'is-event':x.t==='TODO'?'is-todo':'is-note';
     const attr=isRemind||isEvent?`data-event-open="${x.id}"`:`data-cal-open="${x.id}"`;
     const tip=isRemind?`${title} · 提前 ${x.lead} 天提醒`:`${title}${x.repeat?` · ${repeatSummary(x.repeat)}`:''}`;
-    return `<button type="button" class="cal-chip ${cls}${x.done?' is-done':''}" ${attr} data-cal-day="${key}" title="${esc(tip)}">${mark}<span class="cal-chip-title">${esc(title)}</span></button>`;
+    const rel=isRemind?`<span class="cal-rel">${esc(relativeEventLead(x.lead))}</span>`:'';
+    return `<button type="button" class="cal-chip ${cls}${x.done?' is-done':''}" ${attr} data-cal-day="${key}" title="${esc(tip)}">${mark}${rel}<span class="cal-chip-title">${esc(title)}</span></button>`;
   };
   const cell=d=>{
     const key=calOf(d),inMonth=d.getMonth()===m-1;
@@ -577,7 +578,8 @@ function renderCalendar(){
   const placeholder=editable?`添加到 ${dayLabel}…`:'同步后可添加…';
   const row=x=>{
     if(x.t==='提醒'){
-      return `<div class="cal-row is-remind"><span class="cal-row-time">${esc(x.time)}</span><span class="cal-row-event" aria-hidden="true">${remindIcon}</span><button type="button" class="cal-row-entry" data-event-open="${x.id}"><b>${esc(x.title||'无标题')}</b><small><span class="cal-remind-tag">提前 ${x.lead} 天提醒</span> · ${esc(calMD(x.occurrence))}</small></button></div>`;
+      const title=x.title||'无标题';
+      return `<div class="cal-row is-remind"><span class="cal-row-time">${esc(x.time)}</span><span class="cal-row-event" aria-hidden="true">${remindIcon}</span><button type="button" class="cal-row-entry" data-event-open="${x.id}" title="${esc(title)} · 提前 ${x.lead} 天提醒 · ${esc(calMD(x.occurrence))}"><b><span class="cal-rel">${esc(relativeEventLead(x.lead))}</span>${esc(title)}</b></button></div>`;
     }
     if(x.t==='日程'){
       const bits=[x.lunar?lunarLabel(x.lunar):'',x.repeat?repeatSummary(x.repeat):''].filter(Boolean).join(' · ');
@@ -617,6 +619,7 @@ function newEventDraft(){
 // 全局「今天 / 明天」日程条：桌面直接平铺，窄屏收起，点开下拉面板。
 let eventBarOpen=false;
 const eventBarMinutes=hm=>{const [h,m]=String(hm).split(':').map(Number);return (h||0)*60+(m||0)};
+const relativeEventLead=lead=>lead<=0?'今天':lead===1?'明天':`${lead}天后`;
 function eventReminderEntries(startKey,endKey){
   const out=[];
   for(const x of items){
@@ -638,9 +641,12 @@ function eventBarData(){
   const today=localDay(),tomorrow=addDays(today,1);
   const todayRows=[],tomorrowRows=[];
   const add=(row,key)=>{if(key===today)todayRows.push(row);else if(key===tomorrow)tomorrowRows.push(row)};
+  const reminderKeys=new Set(eventReminderEntries(today,tomorrow).map(r=>`${r.id}@${r.occurrence}`));
   for(const x of items){
     if(x.t!=='日程')continue;
     for(const key of eventOccurrences(x,today,tomorrow)){
+      // 同一发生日的提前提醒已经在这两天窗口里时，只显示提醒，避免和正式日程重复。
+      if(reminderKeys.has(`${x.id}@${key}`))continue;
       add({id:x.id,title:x.title||'无标题',time:eventTime(x),kind:'event'},key);
     }
   }
@@ -654,15 +660,15 @@ function eventBarChip(row,dayKey,nowDay,nowMinutes){
   const past=eventBarPast(dayKey,row.time,nowDay,nowMinutes);
   const remind=row.kind==='remind';
   const mark=remind?`<span class="event-bar-remind-mark" aria-hidden="true">${remindIcon}</span>`:'';
-  const lead=remind?`<span class="lead">提前${row.lead}天</span>`:'';
-  return `<button type="button" class="event-bar-chip${past?' past':''}${remind?' remind':''}" data-event-open="${row.id}" data-event-day="${esc(dayKey)}" data-event-time="${esc(row.time)}" title="${esc(row.title)} · ${remind?`提前 ${row.lead} 天提醒 · `:''}${esc(row.time)}">${mark}<span class="t">${esc(row.time)}</span><span class="title">${esc(row.title)}</span>${lead}</button>`;
+  const rel=remind?`<span class="event-bar-rel">${esc(relativeEventLead(row.lead))}</span>`:'';
+  return `<button type="button" class="event-bar-chip${past?' past':''}${remind?' remind':''}" data-event-open="${row.id}" data-event-day="${esc(dayKey)}" data-event-time="${esc(row.time)}" title="${esc(row.title)} · ${remind?`提前 ${row.lead} 天提醒 · `:''}${esc(row.time)}">${mark}<span class="t">${esc(row.time)}</span>${rel}<span class="title">${esc(row.title)}</span></button>`;
 }
 function eventBarPanelRow(row,dayKey,nowDay,nowMinutes){
   const past=eventBarPast(dayKey,row.time,nowDay,nowMinutes);
   const remind=row.kind==='remind';
   const mark=remind?`<span class="event-bar-remind-mark" aria-hidden="true">${remindIcon}</span>`:'';
-  const lead=remind?`<span class="lead">提前${row.lead}天</span>`:'';
-  return `<button type="button" class="event-bar-panel-row${past?' past':''}${remind?' remind':''}" data-event-open="${row.id}" data-event-day="${esc(dayKey)}" data-event-time="${esc(row.time)}" title="${esc(row.title)} · ${remind?`提前 ${row.lead} 天提醒 · `:''}${esc(row.time)}">${mark}<span class="t">${esc(row.time)}</span><span class="title">${esc(row.title)}</span>${lead}</button>`;
+  const rel=remind?`<span class="event-bar-rel">${esc(relativeEventLead(row.lead))}</span>`:'';
+  return `<button type="button" class="event-bar-panel-row${past?' past':''}${remind?' remind':''}" data-event-open="${row.id}" data-event-day="${esc(dayKey)}" data-event-time="${esc(row.time)}" title="${esc(row.title)} · ${remind?`提前 ${row.lead} 天提醒 · `:''}${esc(row.time)}">${mark}<span class="t">${esc(row.time)}</span>${rel}<span class="title">${esc(row.title)}</span></button>`;
 }
 function eventBarGroup(label,dayKey,rows,nowDay,nowMinutes){
   if(!rows.length)return '';

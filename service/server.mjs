@@ -233,24 +233,34 @@ try{
   if(!(cookie&&equal(cookie[2],sign(cookie[1])))&&!equal(req.headers.authorization,'Bearer '+secret))fail(401,'需要连接 Jot');
   if(url.startsWith('/api/ai/'))return handleAi(req,res,req.url,root);
   if(url==='/api/agenda'&&req.method==='GET'){
-    const raw=new URLSearchParams(req.url.split('?')[1]||'').get('date');
+    const query=new URLSearchParams(req.url.split('?')[1]||'');
+    const raw=query.get('date');
     const today=raw?(parseDate(raw)?raw:null):dateKey(new Date());
     if(!today)fail(400,'日期格式错误');
-    const tomorrow=addDays(today,1),todayItems=[],tomorrowItems=[];
-    const push=(day,item)=>{if(day===today)todayItems.push(item);else if(day===tomorrow)tomorrowItems.push(item)};
+    const daysParam=query.get('days');
+    let days=2;
+    if(daysParam!==null){
+      if(!/^\d+$/.test(daysParam))fail(400,'天数格式错误');
+      days=Number(daysParam);
+      if(days<1||days>31)fail(400,'天数取 1–31');
+    }
+    const tomorrow=addDays(today,1),dayCount=Math.max(days,2),rangeStart=today,rangeEnd=addDays(today,dayCount-1);
+    const byDay=new Map();
+    for(let i=0;i<dayCount;i++)byDay.set(addDays(rangeStart,i),[]);
+    const push=(day,item)=>{const list=byDay.get(day);if(list)list.push(item)};
     for(const x of all()){
       if(x.t==='TODO'){
-        if(!x.date||(x.date!==today&&x.date!==tomorrow))continue;
+        if(!x.date||!byDay.has(x.date))continue;
         push(x.date,{kind:'todo',id:x.id,title:x.title||'无标题',time:x.time||'09:00',done:Boolean(x.done)});
       }else if(x.t==='日程'){
-        for(const occurrence of eventOccurrences(x,today,tomorrow))push(occurrence,{kind:'event',id:x.id,title:x.title||'无标题',time:eventTime(x),done:false});
+        for(const occurrence of eventOccurrences(x,rangeStart,rangeEnd))push(occurrence,{kind:'event',id:x.id,title:x.title||'无标题',time:eventTime(x),done:false});
         const leads=eventReminders(x).filter(n=>n>0);
         if(!leads.length)continue;
         const maxLead=Math.max(...leads);
-        for(const occurrence of eventOccurrences(x,today,addDays(tomorrow,maxLead))){
+        for(const occurrence of eventOccurrences(x,rangeStart,addDays(rangeEnd,maxLead))){
           for(const lead of leads){
             const day=addDays(occurrence,-lead);
-            if(day!==today&&day!==tomorrow)continue;
+            if(!byDay.has(day))continue;
             push(day,{kind:'remind',id:x.id,title:x.title||'无标题',time:eventReminderTime(x,lead),done:false,lead,occurrence});
           }
         }
@@ -262,8 +272,10 @@ try{
       if(a.time!==b.time)return a.time<b.time?-1:1;
       return (rank[a.kind]-rank[b.kind])||String(a.title).localeCompare(String(b.title),'zh');
     };
-    todayItems.sort(order);tomorrowItems.sort(order);
-    return send(200,{today:{date:today,items:todayItems},tomorrow:{date:tomorrow,items:tomorrowItems}});
+    for(const list of byDay.values())list.sort(order);
+    const response={today:{date:today,items:byDay.get(today)||[]},tomorrow:{date:tomorrow,items:byDay.get(tomorrow)||[]}};
+    if(daysParam!==null)response.days=Array.from(byDay.entries()).slice(0,days).map(([date,items])=>({date,items}));
+    return send(200,response);
   }
   if(url==='/api/sync'&&req.method==='GET'){
     const since=new URLSearchParams(req.url.slice(url.length+1)).get('since');

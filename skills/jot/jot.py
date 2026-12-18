@@ -224,6 +224,7 @@ def main():
     cmds.add_parser('groups', help='列出待办和笔记的分组')
     p = cmds.add_parser('agenda', help='查看指定日期和次日的日程、提醒、待办合并视图')
     p.add_argument('--date', type=date_value, help='以这一天为今天，默认今天')
+    p.add_argument('--days', type=int, help='从指定日期起返回多少天（1–31），默认 2 天')
     p = cmds.add_parser('schedules', help='查看日程（只看日程，不含待办）')
     p.add_argument('--date', type=date_value, help='只看下一次发生在这一天的日程')
     p.add_argument('--from', dest='from_date', type=date_value, help='下一次发生不早于这一天')
@@ -331,7 +332,11 @@ def main():
     if cmd == 'groups': return api('groups')
     if cmd == 'agenda':
         date = args.date or dt.date.today().isoformat()
-        return api('agenda?date=' + date)
+        path = 'agenda?date=' + date
+        if args.days is not None:
+            if not 1 <= args.days <= 31: cli.error('days 取 1–31')
+            path += '&days=' + str(args.days)
+        return api(path)
     if cmd == 'schedules':
         if not 1 <= args.limit <= 100 or args.offset < 0:
             cli.error('limit 取 1–100，offset 不可为负')

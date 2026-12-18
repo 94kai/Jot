@@ -53,6 +53,8 @@
 .cal-remind-mark svg{display:block;width:11px;height:11px}
 .cal-chip.is-remind{color:var(--amber)}
 .cal-chip.is-remind:hover{background:color-mix(in srgb,var(--amber) 10%,transparent)}
+.cal-rel{display:inline-flex;align-items:center;justify-content:center;flex:none;height:15px;padding:0 4px;margin-right:4px;border:1px solid color-mix(in srgb,var(--amber) 28%,transparent);border-radius:4px;background:color-mix(in srgb,var(--amber) 12%,transparent);color:var(--amber);font-size:9.5px;font-weight:600;line-height:1;vertical-align:1px;white-space:nowrap}
+.cal-chip .cal-rel{height:14px;padding:0 3px;margin-right:0}
 .cal-chip.is-done .cal-prio{width:9px;height:9px;border-radius:3px;background:var(--green);color:light-dark(#fff,#10201b)}
 .cal-note-mark{display:inline-grid;place-items:center;width:11px;height:11px;flex:none;color:var(--faint)}
 .cal-note-mark svg{display:block;width:11px;height:11px}
@@ -316,9 +318,11 @@ button.cal-row-time:disabled{opacity:.55;cursor:default}
 .event-bar-chip .title{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .event-bar-remind-mark{display:inline-grid;place-items:center;width:12px;height:12px;flex:none;color:var(--amber)}
 .event-bar-remind-mark svg{width:12px;height:12px;display:block}
+.event-bar-rel{display:inline-flex;align-items:center;justify-content:center;flex:none;height:16px;padding:0 5px;border:1px solid color-mix(in srgb,var(--amber) 28%,transparent);border-radius:5px;background:color-mix(in srgb,var(--amber) 12%,transparent);color:var(--amber);font-size:10px;font-weight:600;line-height:1;white-space:nowrap}
 .event-bar-chip.remind .t,.event-bar-chip.remind .lead{color:var(--amber)}
 .event-bar-chip.remind .lead{font-size:10.5px;flex:none}
 .event-bar-chip.remind.past .t,.event-bar-chip.remind.past .lead,.event-bar-chip.remind.past .event-bar-remind-mark{color:var(--faint)}
+.event-bar-chip.remind.past .event-bar-rel{color:var(--faint);border-color:color-mix(in srgb,var(--faint) 25%,transparent);background:color-mix(in srgb,var(--faint) 10%,transparent)}
 .event-bar-chip.past .t{color:var(--faint)}
 .event-bar-chip.past{color:var(--faint)}
 .event-bar-chip.more{padding:4px 8px;color:var(--mut);font-size:12px;font-weight:600}
@@ -349,6 +353,7 @@ button.cal-row-time:disabled{opacity:.55;cursor:default}
 .event-bar-panel-row.remind .t,.event-bar-panel-row.remind .lead{color:var(--amber)}
 .event-bar-panel-row.remind .lead{margin-left:auto;font-size:10.5px;flex:none}
 .event-bar-panel-row.remind.past .t,.event-bar-panel-row.remind.past .lead,.event-bar-panel-row.remind.past .event-bar-remind-mark{color:var(--faint)}
+.event-bar-panel-row.remind.past .event-bar-rel{color:var(--faint);border-color:color-mix(in srgb,var(--faint) 25%,transparent);background:color-mix(in srgb,var(--faint) 10%,transparent)}
 .event-bar-panel-foot{display:flex;justify-content:flex-end;margin-top:6px;padding-top:8px;border-top:1px solid var(--line2)}
 .event-bar-panel-foot button{color:var(--green);font-weight:600;font-size:12px;padding:4px 6px}
 .event-bar-panel-foot button:hover{background:var(--wash)}
