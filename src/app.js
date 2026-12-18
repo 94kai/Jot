@@ -618,8 +618,16 @@ function newEventDraft(){
 }
 // 全局「今天 / 明天」日程条：桌面直接平铺，窄屏收起，点开下拉面板。
 let eventBarOpen=false;
+const EVENT_BAR_DISMISS_KEY='jot.ui.eventBarDismissed.v1';
+let eventBarDismissed='';
+let eventBarSignature='';
+try{eventBarDismissed=localStorage.getItem(EVENT_BAR_DISMISS_KEY)||''}catch{}
 const eventBarMinutes=hm=>{const [h,m]=String(hm).split(':').map(Number);return (h||0)*60+(m||0)};
 const relativeEventLead=lead=>lead<=0?'今天':lead===1?'明天':`${lead}天后`;
+function eventBarStateSignature(today,tomorrow,todayRows,tomorrowRows){
+  const rows=list=>list.map(r=>[r.id,r.title,r.time,r.kind,r.lead||0,r.occurrence||'']);
+  return JSON.stringify([today,tomorrow,rows(todayRows),rows(tomorrowRows)]);
+}
 function eventReminderEntries(startKey,endKey){
   const out=[];
   for(const x of items){
@@ -695,6 +703,13 @@ function renderEventBar(){
   const bar=document.getElementById('event-bar');if(!bar)return;
   const {today,tomorrow,todayRows,tomorrowRows}=eventBarData();
   if(!todayRows.length&&!tomorrowRows.length){bar.hidden=true;bar.classList.remove('has-today');eventBarOpen=false;return}
+  const signature=eventBarStateSignature(today,tomorrow,todayRows,tomorrowRows);
+  eventBarSignature=signature;
+  if(eventBarDismissed){
+    if(eventBarDismissed===signature){bar.hidden=true;bar.classList.remove('has-today');eventBarOpen=false;return}
+    eventBarDismissed='';
+    try{localStorage.removeItem(EVENT_BAR_DISMISS_KEY)}catch{}
+  }
   const now=new Date(),nowMinutes=now.getHours()*60+now.getMinutes();
   const labelToday='今天',labelTomorrow='明天';
   bar.hidden=false;
@@ -715,6 +730,15 @@ function renderEventBar(){
 const eventBarEl=document.getElementById('event-bar');
 eventBarEl?.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
+  if(b.id==='event-bar-close'){
+    if(eventBarSignature){
+      eventBarDismissed=eventBarSignature;
+      try{localStorage.setItem(EVENT_BAR_DISMISS_KEY,eventBarSignature)}catch{}
+    }
+    eventBarOpen=false;
+    renderEventBar();
+    return;
+  }
   if(b.id==='event-bar-toggle'){eventBarOpen=!eventBarOpen;renderEventBar();return}
   if('eventAll' in b.dataset){eventBarOpen=false;renderEventBar();openEventsDialog();return}
   if(b.dataset.eventOpen){const id=Number(b.dataset.eventOpen);if(!id)return;eventBarOpen=false;renderEventBar();openEventsDialog(id)}

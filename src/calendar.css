@@ -326,6 +326,8 @@ button.cal-row-time:disabled{opacity:.55;cursor:default}
 .event-bar-chip.past .t{color:var(--faint)}
 .event-bar-chip.past{color:var(--faint)}
 .event-bar-chip.more{padding:4px 8px;color:var(--mut);font-size:12px;font-weight:600}
+.event-bar-close{display:inline-grid;place-items:center;width:26px;height:26px;padding:0;border-radius:7px;color:var(--mut);font-size:16px;line-height:1;flex:none}
+.event-bar-close:hover{background:var(--wash);color:var(--deep)}
 .event-bar-sep{width:1px;height:18px;background:var(--line);flex:none;margin:0 2px}
 .event-bar-more{margin-left:auto;color:var(--mut);font-size:12px;white-space:nowrap;flex:none;padding:4px 8px}
 .event-bar-more:hover{background:var(--wash);color:var(--deep)}
@@ -361,5 +363,7 @@ button.cal-row-time:disabled{opacity:.55;cursor:default}
   .event-bar-row{height:44px;padding:0 12px;gap:8px}
   .event-bar-label,.event-bar-groups,.event-bar-more{display:none}
   .event-bar-toggle{display:flex}
+  .event-bar-toggle{flex:1;width:auto;min-width:0}
+  .event-bar-close{width:28px;height:28px}
   .event-bar-panel{display:block}
 }
