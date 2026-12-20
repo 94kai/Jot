@@ -6,6 +6,8 @@ import { blockHandlePlugin } from './block-handle.js';
 import { tableTools } from './table-tools.js';
 import { tableWidths, htmlView, applyTableWidths, WIDTH_META } from './table-widths.js';
 import { customView, customViewNodeView, insertCustomView, insertCustomViewAt } from './custom-view.js';
+import { mindmap, mindmapNodeView, insertMindmap, insertMindmapAt } from './mindmap.js';
+import { editorContext } from './editor-context.js';
 import { Editor, rootCtx, defaultValueCtx, editorViewCtx, parserCtx, serializerCtx, editorViewOptionsCtx } from '@milkdown/kit/core';
 import { commonmark } from '@milkdown/kit/preset/commonmark';
 import { gfm } from '@milkdown/kit/preset/gfm';
@@ -70,14 +72,14 @@ const linkEvents={
     return true;
   },
 };
-export async function mountEditor(root,initial,poster,changed,notify,{readOnly=false,canWrite=()=>true,undoId=0}={}){let alive=true,view,parser;
+export async function mountEditor(root,initial,poster,changed,notify,{readOnly=false,canWrite=()=>true,undoId=0}={}){let alive=true,view,parser;editorContext.itemId=Number(undoId)||0;
   // Undo snapshots live per item, so switching notes and coming back keeps the
   // stack. Loading before the editor is created keeps the first keystrokes safe.
   const undo=undoId?new UndoHistory((served?'s:':'p:')+undoId):null;
   if(undo)await undo.load(initial);
   const editable=()=>!readOnly&&canWrite();
   function insertTableAt(pos){const {schema,doc}=view.state,node=doc.nodeAt(pos);if(!node||node.type.name!=='paragraph')return;view.dispatch(view.state.tr.replaceWith(pos,pos+node.nodeSize,makeTableNode(schema,empty())).scrollIntoView());view.focus()}
-  const handle=$prose(()=>blockHandlePlugin({editable,insertTable:insertTableAt,insertView:pos=>insertCustomViewAt(view,pos)}));
+  const handle=$prose(()=>blockHandlePlugin({editable,insertTable:insertTableAt,insertView:pos=>insertCustomViewAt(view,pos),insertMindmap:pos=>insertMindmapAt(view,pos)}));
   async function image(file){try{if(!editable()||!file.type.startsWith('image/'))return;const key='assets/'+crypto.randomUUID()+'.'+(file.type.split('/')[1].replace(/[^a-z0-9]/gi,'')||'img');await asset(key,file);if(!alive||!root.isConnected||!editable())return;view.dispatch(view.state.tr.replaceSelectionWith(view.state.schema.nodes.image.create({src:key,alt:file.name||'截图'})));view.focus()}catch(err){notify('图片未能保存：'+(err.message||'请检查浏览器存储空间'))}}
   function picture(node, editorView, getPos){const dom=document.createElement('span'),img=new Image(),copy=document.createElement('button'),grip=document.createElement('span');dom.className='picnode';dom.contentEditable='false';img.alt=node.attrs.alt||'图片';copy.type='button';copy.className='piccopy';copy.title=copy.ariaLabel='复制图片';copy.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 5.5A2.5 2.5 0 0 0 12.5 3H6.5A2.5 2.5 0 0 0 4 5.5v6A2.5 2.5 0 0 0 6.5 14"/></svg>';
     const marker=/(?:^| )\[jot-width:(\d{1,3})%\]$/;
@@ -399,9 +401,11 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
       const text=$from.parent.textContent;
       if(/^\/(table|表格)$/i.test(text)){makeTable(v,empty(),true);return true}
       if(/^\/(view|视图)$/i.test(text))return insertCustomView(v);
+      if(/^\/(mindmap|导图|思维导图)$/i.test(text))return insertMindmap(v);
       const fence=!e.shiftKey&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&/^```([\w+#.-]*)$/.exec(text);
       if(fence&&text.length===$from.parentOffset){
         if(fence[1].toLowerCase()==='view')return insertCustomView(v);
+        if(fence[1].toLowerCase()==='mindmap')return insertMindmap(v);
         const start=$from.start(),code=schema.nodes.code_block;
         const tr=v.state.tr.delete(start,$from.pos).setBlockType(start,start,code,{language:fence[1]});
         if(tr.doc.resolve(start).parent.type===code){v.dispatch(tr.scrollIntoView());return true}
@@ -442,7 +446,7 @@ export async function mountEditor(root,initial,poster,changed,notify,{readOnly=f
       }else undo?.cursor(sel);
     }else if(!quiet&&!undo?.restoring){undo?.cursor(sel);undo?.separate()}
   }})}));
-  const editor=Editor.make().config(ctx=>{ctx.set(rootCtx,root);ctx.set(defaultValueCtx,initial);ctx.update(editorViewOptionsCtx,opt=>({...opt,editable,attributes:{'aria-label':readOnly?'正文预览（只读）':'Markdown 正文',role:readOnly?'article':'textbox','aria-multiline':'true',spellcheck:'false'},nodeViews:{image:picture,list_item:taskItemView,code_block:codeBlock,table:node=>new TableView(node,matchMedia('(max-width:820px)').matches?80:144),html:htmlView,custom_view:customViewNodeView},markViews:{link:linkMarkView},handleDOMEvents:{beforeinput(v,e){const action=e.inputType==='historyUndo'?'undo':e.inputType==='historyRedo'?'redo':'';if(!action||!undo||!editable())return false;e.preventDefault();undo[action]();return true}},handleKeyDown:key,handlePaste(v,e){if(!editable()||v.state.selection.$from.parent.type.spec.code)return false;let cd=e.clipboardData,f=Array.from(cd?.files||[]).find(f=>f.type.startsWith('image/'));if(f){image(f);return true}let t=cd?.getData('text/plain');if(t?.includes('\t')&&!isInTable(v.state)){let rows=t.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(r=>r.split('\t')),width=Math.max(...rows.map(r=>r.length));makeTable(v,rows.map(r=>Array.from({length:width},(_,i)=>r[i]||'')));return true}return false}}))}).use(topLevelBreaks).use(commonmark).use(gfm).use(customView).use($inputRule(()=>taskInputRule)).use(mediaGaps).use(imageArrows).use(selectionFormatting).use(handle).use(tableTools).use(tableWidths).use(bridge);
+  const editor=Editor.make().config(ctx=>{ctx.set(rootCtx,root);ctx.set(defaultValueCtx,initial);ctx.update(editorViewOptionsCtx,opt=>({...opt,editable,attributes:{'aria-label':readOnly?'正文预览（只读）':'Markdown 正文',role:readOnly?'article':'textbox','aria-multiline':'true',spellcheck:'false'},nodeViews:{image:picture,list_item:taskItemView,code_block:codeBlock,table:node=>new TableView(node,matchMedia('(max-width:820px)').matches?80:144),html:htmlView,custom_view:customViewNodeView,mindmap:mindmapNodeView},markViews:{link:linkMarkView},handleDOMEvents:{beforeinput(v,e){const action=e.inputType==='historyUndo'?'undo':e.inputType==='historyRedo'?'redo':'';if(!action||!undo||!editable())return false;e.preventDefault();undo[action]();return true}},handleKeyDown:key,handlePaste(v,e){if(!editable()||v.state.selection.$from.parent.type.spec.code)return false;let cd=e.clipboardData,f=Array.from(cd?.files||[]).find(f=>f.type.startsWith('image/'));if(f){image(f);return true}let t=cd?.getData('text/plain');if(t?.includes('\t')&&!isInTable(v.state)){let rows=t.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n').map(r=>r.split('\t')),width=Math.max(...rows.map(r=>r.length));makeTable(v,rows.map(r=>Array.from({length:width},(_,i)=>r[i]||'')));return true}return false}}))}).use(topLevelBreaks).use(commonmark).use(gfm).use(customView).use(mindmap).use($inputRule(()=>taskInputRule)).use(mediaGaps).use(imageArrows).use(selectionFormatting).use(handle).use(tableTools).use(tableWidths).use(bridge);
   await editor.create();editor.action(ctx=>{view=ctx.get(editorViewCtx);parser=ctx.get(parserCtx)});
   quiet=true;try{applyTableWidths(view)}finally{quiet=false}
   if(undo){

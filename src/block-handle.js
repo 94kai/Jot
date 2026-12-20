@@ -5,7 +5,7 @@ import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
 // opens a menu with the table action; other blocks show a neutral grip but no
 // action yet. The menu and decorations are owned by this plugin and rebuilt
 // with the document.
-export function blockHandlePlugin({ insertTable, insertView, editable }) {
+export function blockHandlePlugin({ insertTable, insertView, insertMindmap, editable }) {
   let menu = null;
 
   function closeMenu() {
@@ -30,7 +30,13 @@ export function blockHandlePlugin({ insertTable, insertView, editable }) {
       view.textContent = '插入自定义视图';
       view.onmousedown = (e) => e.preventDefault();
       view.onclick = () => { closeMenu(); insertView(pos); };
-      box.append(table, view);
+      const map = document.createElement('button');
+      map.type = 'button';
+      map.className = 'block-menu-item';
+      map.textContent = '插入思维导图';
+      map.onmousedown = (e) => e.preventDefault();
+      map.onclick = () => { closeMenu(); insertMindmap(pos); };
+      box.append(table, view, map);
     } else {
       const hint = document.createElement('span');
       hint.className = 'block-menu-empty';
