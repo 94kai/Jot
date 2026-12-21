@@ -1,5 +1,6 @@
 import { $nodeSchema, $remark } from '@milkdown/kit/utils';
 import { TextSelection } from '@milkdown/kit/prose/state';
+import { setupFullscreenButton } from './fullscreen.js';
 
 // A custom view is stored as a single fenced code block:
 //
@@ -331,10 +332,15 @@ export function customViewNodeView(node, view, getPos) {
     field.setSelectionRange(caret, caret);
   }
 
-  actions.append(
-    action('源码', '编辑名称、数据源和绘制代码', () => openEditor()),
-  );
+  const sourceButton = action('源码', '编辑名称、数据源和绘制代码', () => openEditor());
+  sourceButton.classList.add('jot-view-edit');
+  const fullscreenButton = document.createElement('button');
+  fullscreenButton.type = 'button';
+  fullscreenButton.className = 'jot-view-fullscreen';
+  fullscreenButton.textContent = '全屏';
+  actions.append(sourceButton, fullscreenButton);
   head.append(label, actions);
+  const fullscreen = setupFullscreenButton(dom, fullscreenButton);
 
   frame.className = 'jot-view-frame';
   // 同一源：视图里才能直接用 Jot 的登录态加载 /api/assets 图片。仅个人部署使用。
@@ -375,6 +381,7 @@ export function customViewNodeView(node, view, getPos) {
     ignoreMutation: () => true,
     destroy() {
       window.removeEventListener('message', onMessage);
+      fullscreen.destroy();
       openDialog?.close();
       frame.srcdoc = '';
     },

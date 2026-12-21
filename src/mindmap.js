@@ -4,6 +4,7 @@ import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { asset } from './storage.js';
 import { editorContext } from './editor-context.js';
+import { setupFullscreenButton } from './fullscreen.js';
 
 marked.setOptions({ gfm: true, breaks: true });
 
@@ -1704,6 +1705,11 @@ export function mindmapNodeView(node, view, getPos) {
   modeButton.className = 'jot-mindmap-mode';
   modeButton.onclick = () => setMode(mode === 'map' ? 'text' : 'map');
 
+  const fullscreenButton = document.createElement('button');
+  fullscreenButton.type = 'button';
+  fullscreenButton.className = 'jot-mindmap-fullscreen';
+  fullscreenButton.textContent = '全屏';
+
   const sourceButton = action('源码', '编辑思维导图大纲', () => openEditor(), 'jot-mindmap-edit');
 
   function openEditor() {
@@ -1757,9 +1763,10 @@ export function mindmapNodeView(node, view, getPos) {
     field.setSelectionRange(field.value.length, field.value.length);
   }
 
-  actions.append(layoutButton, zoomGroup, expandButton, sourceButton, modeButton);
+  actions.append(layoutButton, zoomGroup, expandButton, sourceButton, modeButton, fullscreenButton);
   head.append(label, actions);
   dom.append(head, breadcrumb, canvas, status, detail, textPanel);
+  const fullscreenControl = setupFullscreenButton(dom, fullscreenButton);
 
   dom.addEventListener('mousedown', (event) => {
     const target = event.target;
@@ -1853,6 +1860,7 @@ export function mindmapNodeView(node, view, getPos) {
     ignoreMutation: () => true,
     destroy() {
       saveState();
+      fullscreenControl.destroy();
       if (activeMindmapDetailClose === closeDetail) activeMindmapDetailClose = null;
       setArticleDetail(false);
       resizeObserver?.disconnect();

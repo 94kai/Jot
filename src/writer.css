@@ -87,7 +87,7 @@ body>.sync-state{position:fixed;z-index:10;right:calc(16px + env(safe-area-inset
 .jot-view-frame[hidden]{display:none}
 .jot-view-status{padding:18px 14px;color:var(--faint);font-size:13px;text-align:center}
 .jot-view-status[hidden]{display:none}
-.ProseMirror[contenteditable=false] .jot-view-actions{display:none}
+.ProseMirror[contenteditable=false] .jot-view-edit{display:none}
 
 .jot-view-dialog{width:min(760px,94vw);max-height:92dvh;padding:clamp(16px,3vw,26px);border-radius:16px;box-shadow:var(--shadow);overflow:auto}
 .jot-view-dialog::backdrop{background:#17251c50}
@@ -343,3 +343,13 @@ body>.sync-state{position:fixed;z-index:10;right:calc(16px + env(safe-area-inset
 @keyframes toc-flash{0%,45%{background-color:var(--wash)}100%{background-color:transparent}}
 .ProseMirror :is(h1,h2,h3,h4,h5,h6){scroll-margin-top:80px}
 @media(width<600px){.toc-menu button{padding-top:9px;padding-bottom:9px}}
+
+/* 全屏查看：铺满网页的固定层，不调用浏览器全屏。 */
+.jot-mindmap.jot-fullscreen, .jot-view.jot-fullscreen{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;width:100vw;height:100vh;height:100dvh;margin:0;border:0;border-radius:0;overflow:hidden;background:var(--card);box-shadow:none}
+.jot-mindmap.jot-fullscreen .jot-mindmap-head, .jot-view.jot-fullscreen .jot-view-head{flex:none}
+.jot-mindmap.jot-fullscreen .jot-mindmap-canvas{flex:1;min-height:0}
+.jot-mindmap.jot-fullscreen .jot-mindmap-text{flex:1;min-height:0;overflow:auto;border-radius:0}
+.jot-mindmap.jot-fullscreen.is-text-mode{overflow:hidden}
+.jot-view.jot-fullscreen .jot-view-frame{flex:1;min-height:0;height:100%!important}
+.jot-view.jot-fullscreen .jot-view-status{flex:1}
+body.jot-fullscreen-open{overflow:hidden}
