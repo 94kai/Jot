@@ -199,6 +199,7 @@ function syncSummary(req,since,page,reason){
   return summary;
 }
 const mime={png:'image/png',jpeg:'image/jpeg',jpg:'image/jpeg',webp:'image/webp',gif:'image/gif',avif:'image/avif',bmp:'image/bmp'};
+const privateMime={...mime,pdf:'application/pdf'};
 const handle=async(req,res)=>{const url=req.url.split('?')[0];const send=(status,data,type='application/json')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'});res.end(type==='application/json'?JSON.stringify(data):data)};
 const audit=(op,id,rev)=>{if(!logEdit(deviceFor(req),op,id,rev,deviceNameFor(req)))res.setHeader('X-Jot-Audit','failed')};
 try{
@@ -379,7 +380,7 @@ try{
     if(x.next&&(x.done||x.t!=='TODO'||all().filter(y=>y.next&&!y.done&&y.id!==id).length>=3))fail(422,'接下来最多三条未完成待办');
     const meta=Object.fromEntries(['id','t','title','g','p','date','time','done','doneAt','next','no'].map(k=>[k,x[k]]));for(const k of ['repeat','calendar','lunar','remind','remindTimes'])if(x[k]!==undefined)meta[k]=x[k];if(x.doneAt===undefined&&prev?.doneAt)meta.doneAt=prev.doneAt;if(!x.done)meta.doneAt='';const now=new Date().toISOString();meta.createdAt=prev?.createdAt||(Number.isFinite(Date.parse(x.createdAt))?new Date(x.createdAt).toISOString():now);meta.updatedAt=Number.isFinite(Date.parse(x.updatedAt))?new Date(x.updatedAt).toISOString():now;meta.rev=x.rev+1;
     writeNote(meta,x.body,prev);logChange(id);audit(prev?'update':'create',id,meta.rev);return send(200,{rev:meta.rev})}
-  const file=url.match(/^\/api\/assets\/([a-f0-9-]{36}\.([a-z]+))$/);if(file&&Object.hasOwn(mime,file[2])){const dest=path.join(assets,file[1]);if(req.method==='GET'&&fs.existsSync(dest))return send(200,fs.readFileSync(dest),mime[file[2]]);if(req.method==='PUT'){const b=await bytes(req,20*1024*1024);if(!fs.existsSync(dest))atomic(dest,b);else if(!fs.readFileSync(dest).equals(b))fail(409,'附件名称冲突');return send(200,{ok:true})}}
+   const file=url.match(/^\/api\/assets\/([a-f0-9-]{36}\.([a-z]+))$/);if(file&&Object.hasOwn(privateMime,file[2])){const dest=path.join(assets,file[1]);if(req.method==='GET'&&fs.existsSync(dest))return send(200,fs.readFileSync(dest),privateMime[file[2]]);if(req.method==='PUT'){const b=await bytes(req,20*1024*1024);if(file[2]==='pdf'&&!b.subarray(0,5).equals(Buffer.from('%PDF-')))fail(400,'不是 PDF 文件');if(!fs.existsSync(dest))atomic(dest,b);else if(!fs.readFileSync(dest).equals(b))fail(409,'附件名称冲突');return send(200,{ok:true})}}
   fail(404,'未找到资源');
 }catch(e){send(Number.isInteger(e.code)?e.code:500,{message:Number.isInteger(e.code)?e.message:'服务端文件操作失败'})}
 };

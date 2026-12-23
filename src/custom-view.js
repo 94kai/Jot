@@ -345,6 +345,14 @@ export function customViewNodeView(node, view, getPos) {
   frame.className = 'jot-view-frame';
   // 同一源：视图里才能直接用 Jot 的登录态加载 /api/assets 图片。仅个人部署使用。
   frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+  // Open only a user-clicked, authenticated PDF asset outside the sandbox.
+  frame.addEventListener('load', () => frame.contentDocument?.addEventListener('click', event => {
+    const path = event.target.closest?.('a')?.getAttribute('href');
+    if (!event.isTrusted || !/^\/api\/assets\/[a-f0-9-]{36}\.pdf$/.test(path || '')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    window.open(path, '_blank', 'noopener,noreferrer');
+  }, true));
   frame.setAttribute('title', '自定义视图');
   status.textContent = '还没有绘制代码。';
   dom.append(head, frame, status);
