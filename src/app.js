@@ -1368,6 +1368,23 @@ if('source' in d){const id=chosen().id;editMarkdown(chosen(),(original,body)=>{c
 if(d.layout){todoLayout=d.layout==='flat'?'flat':'grouped';try{localStorage.setItem('jot.ui.todoLayout',todoLayout)}catch{}render();return}
 if('navExpand' in d){const g=d.navExpand;noteNavOpen.has(g)?noteNavOpen.delete(g):noteNavOpen.add(g);saveNoteNavOpen();render();document.querySelector(`[data-nav-expand="${CSS.escape(g)}"]`)?.focus({preventScroll:true});return}
 if(d.view||d.filter||d.item||d.fold){if(d.view){calendarFromSearch=false;if(calendarOpen)closeCalendarDetail(false);view=d.view;query='';$('#q').value='';editing=false;const scope=scopeOf(view);if(scope&&!$('#newtitle').value)kind=scope;if(view==='回收站'&&trashState==='ready'){trashState='loading';void loadTrash()}page(view==='日历'?'calendar':'list')}if(d.filter){filter=d.filter;editing=false}if(d.item){calendarFromSearch=false;const it=items.find(v=>v.id===+d.item);if(it&&it.t==='日程'){openEventsDialog(it.id);return}sel=+d.item;listCursor=+d.item;editing=false;page('detail')}if(d.fold){fold.has(d.fold)?fold.delete(d.fold):fold.add(d.fold);saveNoteFold()}render()}});
+function animateTodoToggle(el,vanish){
+  if(!el.animate){setTimeout(render,vanish?420:320);return}
+  el.classList.add('is-toggling');
+  el.style.pointerEvents='none';
+  let finished=false;
+  const finish=()=>{if(finished)return;finished=true;render()};
+  if(!vanish){setTimeout(finish,400);return}
+  const style=getComputedStyle(el),height=el.offsetHeight;
+  el.style.overflow='hidden';
+  const anim=el.animate([
+    {opacity:1,transform:'translateX(0)',height:`${height}px`,marginBottom:style.marginBottom,paddingTop:style.paddingTop,paddingBottom:style.paddingBottom,borderTopWidth:style.borderTopWidth,borderBottomWidth:style.borderBottomWidth},
+    {opacity:1,transform:'translateX(4px)',height:`${height}px`,marginBottom:style.marginBottom,paddingTop:style.paddingTop,paddingBottom:style.paddingBottom,borderTopWidth:style.borderTopWidth,borderBottomWidth:style.borderBottomWidth,offset:.3},
+    {opacity:0,transform:'translateX(18px)',height:'0px',marginBottom:'0px',paddingTop:'0px',paddingBottom:'0px',borderTopWidth:'0px',borderBottomWidth:'0px'}
+  ],{duration:620,easing:'cubic-bezier(.2,.7,.2,1)',fill:'forwards'});
+  anim.onfinish=finish;
+  setTimeout(finish,820);
+}
 document.addEventListener('change',e=>{const el=e.target;if(el.matches('.titlefield')){commitTitle();return}if(!el.matches(writeControls)||!canEdit())return;
   const x=el.dataset.check?items.find(it=>it.id===+el.dataset.check):chosen();if(!x)return;
   if(el.dataset.check){
@@ -1381,7 +1398,16 @@ document.addEventListener('change',e=>{const el=e.target;if(el.matches('.titlefi
   else if(el.id==='when'){const v=el.value;if(!v){x.date='';x.time=''}else{const [d,t]=v.split('T');x.date=d;x.time=(t||'09:00').slice(0,5)}if(x.t!=='TODO'){x.next=false;x.done=false;x.doneAt=''}else if(x.done&&x.date)toast('待办已完成，不会发送提醒');if(x.repeat&&(x.repeat.freq==='MONTHLY'||x.repeat.freq==='YEARLY')){const d=calParse(x.date);if(d)x.repeat={...x.repeat,day:d.getDate(),...(x.repeat.freq==='YEARLY'?{month:d.getMonth()+1}:{})}}if(view==='日历'&&calendarOpen&&x.date)calFollowDate(x.date)}
   else if(['type','grp','prio'].includes(el.id)){x[{type:'t',grp:'g',prio:'p'}[el.id]]=el.value;if(x.t!=='TODO'){x.next=false;x.done=false;x.doneAt=''}}
   else return;
-  changed(x);render();
+  changed(x);
+  const itemEl=el.closest?.('.item');
+  if(el.dataset.check&&x.t==='TODO'&&el.checked===x.done&&itemEl){
+    const vanish=el.checked
+      ?(!completedShown()&&(view==='所有'||Boolean(query)))
+      :(!query&&view==='已完成');
+    animateTodoToggle(itemEl,vanish);
+    return;
+  }
+  render();
 });
 $('#q').oninput=e=>{const start=!query&&Boolean(e.target.value.trim());query=e.target.value.trim();if(start)filter='全部';editing=false;if(query&&view==='回收站')view='所有';if(query&&view==='日历'){calendarFromSearch=true;if(calendarOpen)closeCalendarDetail(false);view='所有';page('list')}else if(!query&&calendarFromSearch){calendarFromSearch=false;view='日历';page('calendar')}render()};$('#q').onkeydown=e=>{if(e.key==='Enter')page('list')};
 function focusCompose(){
