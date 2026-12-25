@@ -122,8 +122,12 @@ button.cal-row-time:disabled{opacity:.55;cursor:default}
 .cal-row-entry:hover{background:none}
 .cal-row-entry b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:500;font-size:13.5px;line-height:1.55;overflow-wrap:anywhere}
 .cal-row-entry small{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px;color:var(--faint);font-size:10.5px}
-.cal-row.is-done .cal-row-entry b{color:var(--mut);text-decoration:line-through}
-.cal-row.is-done .cal-row-time{opacity:.7}
+.cal-row.is-done .cal-row-entry b,.cal-row.is-ack .cal-row-entry b{color:var(--mut);text-decoration:line-through}
+.cal-row.is-done .cal-row-time,.cal-row.is-ack .cal-row-time{opacity:.7}
+.cal-ack{flex:none;align-self:center;padding:3px 8px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--mut);font-size:11px;line-height:1.35;white-space:nowrap;transition:background .12s,border-color .12s,color .12s}
+.cal-ack:hover{border-color:var(--green);color:var(--deep);background:var(--wash)}
+.cal-ack[aria-pressed=true]{border-color:color-mix(in srgb,var(--green) 40%,transparent);background:var(--wash);color:var(--green)}
+.cal-ack:disabled{opacity:.45;cursor:default}
 .cal-empty{padding:28px 10px;text-align:center;color:var(--faint);font-size:12.5px;line-height:1.7}
 .cal-empty strong{display:block;color:var(--mut);font-weight:600;font-size:13px;margin-bottom:3px}
 .cal-empty span{display:block;max-width:220px;margin:0 auto}

@@ -476,6 +476,15 @@ function calAdd(form){
   const d=calParse(date);
   toast(`${note?'笔记':'待办'}已添加到 ${d?`${d.getMonth()+1}月${d.getDate()}日`:'这天'}`);
 }
+function toggleEventAck(id){
+  if(!canEdit()){toast(lockedHint);return}
+  const x=items.find(y=>y.id===id&&y.t==='日程');if(!x)return;
+  const today=localDay(),acked=x.ackDate===today;
+  x.ackDate=acked?'':today;
+  changed(x);
+  render();
+  toast(acked?'已取消知道了':'已标记为知道了');
+}
 function renderCalendar(){
   const host=$('.calendar-page');if(!host)return;
   if(view!=='日历'){host.innerHTML='';return}
@@ -518,6 +527,7 @@ function renderCalendar(){
     const title=x.title||'无标题';
     const isRemind=x.t==='提醒';
     const isEvent=x.t==='日程';
+    const acked=isEvent&&x.ackDate===key;
     const mark=isRemind
       ? `<span class="cal-remind-mark" aria-hidden="true">${remindIcon}</span>`
       : isEvent
@@ -529,7 +539,7 @@ function renderCalendar(){
     const attr=isRemind||isEvent?`data-event-open="${x.id}"`:`data-cal-open="${x.id}"`;
     const tip=isRemind?`${title} · 提前 ${x.lead} 天提醒`:`${title}${x.repeat?` · ${repeatSummary(x.repeat)}`:''}`;
     const rel=isRemind?`<span class="cal-rel">${esc(relativeEventLead(x.lead))}</span>`:'';
-    return `<button type="button" class="cal-chip ${cls}${x.done?' is-done':''}" ${attr} data-cal-day="${key}" title="${esc(tip)}">${mark}${rel}<span class="cal-chip-title">${esc(title)}</span></button>`;
+    return `<button type="button" class="cal-chip ${cls}${x.done||acked?' is-done':''}" ${attr} data-cal-day="${key}" title="${esc(tip)}">${mark}${rel}<span class="cal-chip-title">${esc(title)}</span></button>`;
   };
   const cell=d=>{
     const key=calOf(d),inMonth=d.getMonth()===m-1;
@@ -583,7 +593,9 @@ function renderCalendar(){
     }
     if(x.t==='日程'){
       const bits=[x.lunar?lunarLabel(x.lunar):'',x.repeat?repeatSummary(x.repeat):''].filter(Boolean).join(' · ');
-      return `<div class="cal-row is-event"><span class="cal-row-time">${esc(calTime(x))}</span><span class="cal-row-event" aria-hidden="true">✦</span><button type="button" class="cal-row-entry" data-event-open="${x.id}"><b>${esc(x.title||'无标题')}</b>${bits?`<small>${esc(bits)}</small>`:''}</button></div>`;
+      const acked=x.ackDate===calSelected;
+      const ackBtn=isToday?`<button type="button" class="cal-ack" data-event-ack="${x.id}" aria-pressed="${acked}" aria-label="${acked?'取消知道了':'标记为知道了'}" title="${acked?'已知道，点击取消':'知道了'}" ${editable?'':'disabled'}>${acked?'已知道':'知道了'}</button>`:'';
+      return `<div class="cal-row is-event${acked?' is-ack':''}"><span class="cal-row-time">${esc(calTime(x))}</span><span class="cal-row-event" aria-hidden="true">✦</span><button type="button" class="cal-row-entry" data-event-open="${x.id}"><b>${esc(x.title||'无标题')}</b>${bits?`<small>${esc(bits)}</small>`:''}</button>${ackBtn}</div>`;
     }
     const prio=effectivePriority(x);
     const box=x.t==='TODO'
@@ -1155,7 +1167,7 @@ function changed(records,mode='now'){
   updateDocTimes();
   persist(records,mode);
 }
-const writeControls='[data-check],[data-groups],[data-add-item],[data-priority],[data-convert],[data-delete-item],[data-trash-restore],[data-trash-purge],#when,#grp,#prio,#type,[data-cal-input],[data-cal-kind],[data-cal-send],[data-repeat]';
+const writeControls='[data-check],[data-groups],[data-add-item],[data-priority],[data-convert],[data-delete-item],[data-trash-restore],[data-trash-purge],[data-event-ack],#when,#grp,#prio,#type,[data-cal-input],[data-cal-kind],[data-cal-send],[data-repeat]';
 function applyAccess(){
   const locked=!canEdit();for(const el of document.querySelectorAll(writeControls+',.manage-groups input,.manage-groups button:not(.close)'))el.disabled=locked;
   const title=$('.titlefield');if(title)title.readOnly=!canWrite('title');
@@ -1282,6 +1294,7 @@ if(view==='日历'&&e.target.closest('.calendar-page')){
   const events=e.target.closest('[data-cal-events]');if(events){openEventsDialog();return}
   const toggle=e.target.closest('[data-cal-kind]');if(toggle){calToggleKind();return}
   const addDay=e.target.closest('[data-cal-add-day]');if(addDay){calSelectDay(addDay.dataset.calAddDay,true);requestAnimationFrame(calFocusInput);return}
+  const ack=e.target.closest('[data-event-ack]');if(ack){toggleEventAck(Number(ack.dataset.eventAck));return}
   const eventOpen=e.target.closest('[data-event-open]');if(eventOpen){openEventsDialog(Number(eventOpen.dataset.eventOpen));return}
   const open=e.target.closest('[data-cal-open]');if(open){calOpenItem(Number(open.dataset.calOpen));return}
   const day=e.target.closest('[data-cal-day]');if(day){calSelectDay(day.dataset.calDay);return}
